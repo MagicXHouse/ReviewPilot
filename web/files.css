@@ -24,7 +24,7 @@
 #priorityFilters button:hover { background:#e7edf7 }
 #priorityFilters [aria-pressed=true] { color:#234cc6; font-weight:600; background:#dee8ff }
 #fileRows { position:relative; overflow:auto; scrollbar-width:thin; padding:0 9px }
-.fileRow { display:grid; grid-template-columns:30px minmax(0,1fr); width:100%; padding:10px 9px; margin:2px 0; gap:3px 7px; text-align:left; border:1px solid transparent }
+.fileRow { display:grid; grid-template-columns:42px minmax(0,1fr); width:100%; padding:10px 9px; margin:2px 0; gap:3px 7px; text-align:left; border:1px solid transparent }
 .fileRow:hover { background:#edf2fa }
 .fileRow.current { background:#e8efff; color:#2345ab; border-color:#ccdbff }
 .fileRow strong,.fileRow div>small { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
@@ -41,6 +41,26 @@
 .importance.medium { color:#935300; background:#ffefcc }
 .importance.low { color:#106858; background:#d6f4ea }
 .importance.unknown { color:#586680; background:#e4eaf3 }
+/* The native picker falls back to the same labels as plain text. */
+@supports (appearance:base-select) {
+  #files,#files::picker(select) { appearance:base-select }
+  #files { align-items:center; padding:4px 6px; border-radius:5px }
+  #files:hover { background:#e9effa }
+  #files button,#files selectedcontent { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left }
+  #files selectedcontent :is(.importance,.fileStats) { display:none }
+  #files::picker(select) { min-width:anchor-size(width); max-width:calc(100vw - 24px); max-height:min(480px,55dvh); padding:5px; background:white; border:1px solid var(--line); box-shadow:0 8px 28px #162c5521; border-radius:9px; scrollbar-width:thin }
+  #files option { display:grid; grid-template-columns:42px 174px minmax(0,1fr); align-items:center; gap:12px; padding:8px 10px; border-radius:5px; color:var(--ink); font:13px var(--mono) }
+  #files option::checkmark { display:none }
+  #files option:hover { background:#f1f5fb }
+  #files option:checked { color:#2345ab; background:#e8efff }
+  #files option .fileStats { display:grid; grid-template-columns:46px 57px 57px; font-family:"Segoe UI","Microsoft YaHei UI",sans-serif }
+  #files option b { text-align:right }
+  #files option .filePath { white-space:normal; overflow-wrap:anywhere }
+  @media(max-width:740px) {
+    #files option { grid-template-columns:42px 1fr; gap:5px 10px }
+    #files option .filePath { grid-column:1/-1 }
+  }
+}
 #fileInfo { display:flex; flex-wrap:wrap; align-items:center; gap:5px 12px; padding:9px 14px; color:var(--muted); font-size:12px; border-bottom:1px solid var(--line); max-height:118px; overflow:auto; overflow-wrap:anywhere }
 .whyFile { flex:1 1 220px; font-size:13px; color:#364564 }
 .rangeInfo { color:#89550c }

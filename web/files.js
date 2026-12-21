@@ -3,16 +3,16 @@
 // Git owns the file list and line counts. Agent priorities are scoped to one report.
 const changedFiles = (() => {
   const labels = {A:"新增", M:"修改", D:"删除", R:"重命名", T:"类型变化"};
-  const priority = {high:"高", medium:"中", low:"低", unknown:"未评"};
+  const priority = {high:"高", medium:"中", low:"低", unknown:"未评估"};
   const order = {high:0, medium:1, low:2, unknown:3};
   const skip = {sensitive:"疑似敏感文件，已隐藏正文。", binary:"二进制文件，无文本行数。",
     large:"超过文本预览的文件数量或路径预算，下面仅展示统计。"};
-  let entries = [], visible = [], patches = new Map(), ratings = new Map();
+  let changes = [], entries = [], visible = [], patches = new Map(), ratings = new Map();
   let index = 0, filter = "all", range = false, manual = false, active = false;
   let drawn;
 
   function load(data, sameCommit) {
-    entries = data.changes;
+    changes = data.changes;
     patches = new Map(data.files.map(f=>[f.path,f]));
     if (!sameCommit) {
       filter = "all";
@@ -21,13 +21,13 @@ const changedFiles = (() => {
       manual = false;
       range = false;
     }
-    rebuild(sameCommit);
+    refreshFiles(sameCommit);
   }
   function attach(guide) {
     ratings = new Map((guide?.report.fileReviews || []).map(item=>[item.path,item]));
     range = guide?.snapshot.compareMode==="range";
     if (!ratings.size && filter !== "unknown") filter = "all";
-    rebuild(manual);
+    refreshFiles(manual);
   }
   function show(value) {
     active = value;
@@ -46,9 +46,27 @@ const changedFiles = (() => {
   function stats(f) {
     const row = el("span",undefined,"fileStats");
     row.append(el("span",labels[f.status] || f.status,"changeState " + f.status));
-    if (f.added == null) row.append(el("small","二进制"));
-    else row.append(el("b","+" + fmt(f.added),"insertions"), el("b","−" + fmt(f.deleted),"removals"));
+    if (f.added == null) row.append(" ",el("small","二进制"));
+    else row.append(" ",el("b","+" + fmt(f.added),"insertions")," ",el("b","−" + fmt(f.deleted),"removals"));
     return row;
+  }
+  function refreshFiles(keep) {
+    // Keep every file accessible in the picker, even when the sidebar is filtered.
+    entries = changes.slice().sort((a,b)=>order[key(a)]-order[key(b)]);
+    const options = entries.map(f=>{
+      const option = new Option("",f.path);
+      const text = f.path + (patches.get(f.path)?.clipped ? "  [片段]" : "");
+      option.append(badge(f)," ",stats(f)," ",el("span",text,"filePath"));
+      return option;
+    });
+    if (CSS.supports("appearance:base-select")) {
+      const button = el("button");
+      button.append(el("selectedcontent"));
+      options.unshift(button);
+    }
+    $("files").replaceChildren(...options);
+    $("files").disabled = !entries.length;
+    rebuild(keep ? visible[index]?.path : null);
   }
   function card(f,i) {
     const button = el("button",undefined,"fileRow");
@@ -62,8 +80,7 @@ const changedFiles = (() => {
     button.onclick = ()=>pick(i);
     return button;
   }
-  function rebuild(keep) {
-    const previous = keep && visible[index]?.path;
+  function rebuild(previous) {
     const term = $("fileFilter").value.trim().toLowerCase();
     const matches = entries.filter(f=>(f.path+"\n"+(f.previous||"")).toLowerCase().includes(term));
     const counts = {all:matches.length, high:0, medium:0, low:0, unknown:0};
@@ -72,16 +89,12 @@ const changedFiles = (() => {
     $("priorityFilters").replaceChildren(...Object.keys(counts).map(value=>{
       const b = el("button",(priority[value] || "全部")+" "+counts[value]);
       b.setAttribute("aria-pressed", String(filter === value));
-      b.onclick=()=>{filter=value;manual=false;rebuild(false);};
+      b.onclick=()=>{filter=value;manual=false;rebuild();};
       return b;
     }));
-    visible = matches.filter(f=>filter==="all" || filter===key(f))
-      .sort((a,b)=>order[key(a)]-order[key(b)]);
+    visible = matches.filter(f=>filter==="all" || filter===key(f));
     $("fileRows").replaceChildren(...visible.map(card));
     if (!visible.length) $("fileRows").append(el("p","没有匹配的文件","hint"));
-    $("files").replaceChildren(...visible.map((f,i)=>
-      new Option(f.path + (patches.get(f.path)?.clipped ? "  [片段]" : ""),String(i))));
-    $("files").disabled = !visible.length;
     pick(Math.max(0,visible.findIndex(f=>f.path===previous)),false);
   }
   function scrollActive() {
@@ -100,7 +113,7 @@ const changedFiles = (() => {
     $("prev").disabled = i<=0;
     $("next").disabled = i>=visible.length-1;
     $("position").textContent = (f ? i+1 : 0)+" / "+visible.length;
-    $("files").selectedIndex = f ? i : -1;
+    $("files").value = f?.path || "";
     $("files").title = f?.path || "";
     const info = $("fileInfo");
     info.replaceChildren();
@@ -115,7 +128,7 @@ const changedFiles = (() => {
     info.append(badge(f),stats(f));
     if (f.previous) info.append(el("span","原路径　"+f.previous));
     if (range) info.append(el("span","重要度来自跨提交报告，行数仅统计当前提交。","rangeInfo"));
-    info.append(el("span",ratings.get(f.path)?.reason || "当前报告没有对这个文件评级。","whyFile"));
+    if (ratings.has(f.path)) info.append(el("span",ratings.get(f.path).reason,"whyFile"));
     if (f.skipped) info.append(el("span",skip[f.skipped]));
     const patch = patches.get(f.path);
     // Keep the selected lines and scroll position when only the rating changes.
@@ -123,8 +136,16 @@ const changedFiles = (() => {
     drawn = patch;
   }
 
-  $("fileFilter").oninput = ()=>rebuild(true);
-  $("files").onchange = ()=>pick($("files").selectedIndex);
+  $("fileFilter").oninput = ()=>rebuild(visible[index]?.path);
+  $("files").onchange = () => {
+    const path = $("files").value;
+    const i = visible.findIndex(f=>f.path===path);
+    if (i >= 0) return pick(i);
+    manual = true;
+    filter = "all";
+    $("fileFilter").value = "";
+    rebuild(path);
+  };
   $("prev").onclick = ()=>pick(index-1);
   $("next").onclick = ()=>pick(index+1);
   return {show,load,attach, current:()=>visible[index]};

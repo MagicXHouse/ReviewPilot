@@ -40,8 +40,8 @@ const reader = (() => {
     $("explain").hidden = !ai;
     $("mission").hidden = ai;
     $("payload").hidden = !ai;
-    $("scopeLabel").textContent = !snapshot?.files.length ? "没有可供解读的文本差异" : ai
-      ? "发送当前预览，不含历史回答 · " + fmt(snapshot.content.length) + " 字符"
+    $("scopeLabel").textContent = !snapshot?.files.length ? "没有可预览的文本差异" : ai
+      ? "生成时将当前预览发送给 DeepSeek，不含历史回答 · " + fmt(snapshot.content.length) + " 字符"
       : "本地差异 · 划选代码，可请 Agent 解释选区";
     document.body.classList.remove("reading");
     showOutline(false);

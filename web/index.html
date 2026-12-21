@@ -83,10 +83,10 @@
           <nav aria-label="查看内容">
             <button id="guideTab" aria-pressed="true"><i data-icon="branch"></i>导读</button>
             <button id="diffTab" aria-pressed="true"><i data-icon="diff"></i>提交差异</button>
-            <button id="aiTab" aria-pressed="false"><i data-icon="spark"></i>DeepSeek</button>
+            <button id="aiTab" aria-pressed="false"><i data-icon="spark"></i>懒人检视</button>
           </nav>
           <button class="primary" id="mission"><i data-icon="copy"></i>交给 Agent</button>
-          <button class="primary" id="explain"><i data-icon="spark"></i><span id="runLabel">开始解读</span></button>
+          <button class="primary" id="explain"><i data-icon="spark"></i><span id="runLabel">生成摘要</span></button>
         </div>
         <div id="reportBar">
             <span id="reportCount" hidden></span>
@@ -124,9 +124,9 @@
         </section>
         <section class="panel" id="analysis" hidden>
           <div class="filebar"><i data-icon="spark"></i><b id="modelName"></b>
-            <select id="editions" aria-label="切换独立解读" hidden></select>
+            <select id="editions" aria-label="切换摘要版本" hidden></select>
             <span id="usage"></span>
-            <button class="link" id="copyResult" hidden><i data-icon="copy"></i>复制导读</button>
+            <button class="link" id="copyResult" hidden><i data-icon="copy"></i>复制摘要</button>
           </div>
           <article id="answer" aria-live="polite"></article>
         </section>
@@ -196,7 +196,7 @@
   </dialog>
   <dialog id="send" aria-labelledby="sendTitle">
     <h2 id="sendTitle">发送内容预览<button class="icon" data-close aria-label="关闭"><i data-icon="close"></i></button></h2>
-    <p>每次解读只发送下方两段文字，不携带之前的回答。请求发往 api.deepseek.com，按账户用量计费。请先检查代码与提交说明里是否包含敏感信息。</p>
+    <p>每次生成摘要只向 DeepSeek 发送下方两段文字，不携带之前的回答。请求发往 api.deepseek.com，按账户用量计费。请先检查代码与提交说明里是否包含敏感信息。</p>
     <details><summary>系统提示词</summary><pre id="prompt"></pre></details>
     <h3 id="size"></h3>
     <pre id="material"></pre>

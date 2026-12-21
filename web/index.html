@@ -5,7 +5,10 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>ReviewPilot · 提交导读</title>
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/reader.css">
   <script defer src="/app.js"></script>
+  <script defer src="/reader.js"></script>
+  <script defer src="/lookup.js"></script>
 </head>
 <body>
   <header>
@@ -18,7 +21,8 @@
       ReviewPilot
     </div>
     <span class="header-title">提交导读</span>
-    <button id="settings" class="settings"><i class="dot"></i>DeepSeek<span id="connection">未配置</span><i data-icon="settings"></i></button>
+    <button id="changeCommit" hidden><i data-icon="branch"></i>切换提交</button>
+    <button id="settings" class="settings" disabled><i class="dot"></i>DeepSeek<span id="connection">未配置</span><i data-icon="settings"></i></button>
   </header>
   <div class="workspace">
     <aside>
@@ -30,6 +34,11 @@
         </form>
         <p id="repoError" class="error" role="alert" hidden></p>
       </section>
+      <section id="branches" hidden>
+        <label for="branchPicker"><i data-icon="branch"></i>浏览分支</label>
+        <select id="branchPicker" aria-label="浏览分支"></select>
+      </section>
+      <section id="outline" hidden></section>
       <section class="history">
         <h2>提交记录<button class="icon" id="refresh" aria-label="刷新记录" title="刷新记录" disabled><i data-icon="refresh"></i></button></h2>
         <form id="find" class="field">
@@ -47,7 +56,7 @@
       <section id="empty" class="empty">
         <div class="empty-mark"><i data-icon="branch"></i></div>
         <h1>从一次提交开始</h1>
-        <p>打开本地 Git 仓库，选中一个 Commit。<br>你可以先查看改动，再让 DeepSeek 解释关键逻辑。</p>
+        <p>选择本地 Git 仓库和提交，把任务交给你常用的 Agent。<br>报告写入后，沿着问题、流程图和真实源码逐步阅读。</p>
         <button class="primary" id="start"><i data-icon="folder"></i>选择项目目录</button>
         <small>浏览提交时，代码保留在本机。</small>
       </section>
@@ -64,13 +73,29 @@
         </div>
         <div class="actions">
           <nav aria-label="查看内容">
+            <button id="guideTab" aria-pressed="true"><i data-icon="branch"></i>导读</button>
             <button id="diffTab" aria-pressed="true"><i data-icon="diff"></i>提交差异</button>
-            <button id="aiTab" aria-pressed="false"><i data-icon="spark"></i>AI 解读</button>
+            <button id="aiTab" aria-pressed="false"><i data-icon="spark"></i>DeepSeek</button>
           </nav>
+          <button class="primary" id="mission"><i data-icon="copy"></i>交给 Agent</button>
           <button class="primary" id="explain"><i data-icon="spark"></i><span id="runLabel">开始解读</span></button>
         </div>
+        <section id="guide" hidden>
+          <div id="reportBar">
+            <select id="reportNames" aria-label="切换报告" hidden></select>
+            <span id="reportState" role="status"></span>
+            <button id="reloadGuide" class="link"><i data-icon="refresh"></i>刷新</button>
+          </div>
+          <div id="guideError" role="alert" hidden></div>
+          <div id="paper" tabindex="0"></div>
+        </section>
         <div class="scope">
-          <div class="scope-text"><i data-icon="shield"></i><span id="scopeLabel"></span><button id="payload" class="link">查看发送内容</button></div>
+          <div class="scope-text"><i data-icon="shield"></i><span id="scopeLabel"></span><button id="payload" class="link">查看发送内容</button>
+            <div id="diffTools" class="lookup-tools" hidden>
+              <button class="link" id="syntaxDiff">查语法</button><button class="link" id="contextDiff">查背景</button>
+              <button id="askDiff" class="link">交给 Agent</button>
+            </div>
+          </div>
           <button class="link" id="expand" hidden></button>
           <p id="omissions" hidden></p>
         </div>
@@ -85,7 +110,9 @@
           <div id="code" tabindex="0" aria-label="Git 差异"></div>
         </section>
         <section class="panel" id="analysis" hidden>
-          <div class="filebar"><i data-icon="spark"></i><b id="modelName"></b><span id="usage"></span>
+          <div class="filebar"><i data-icon="spark"></i><b id="modelName"></b>
+            <select id="editions" aria-label="切换独立解读" hidden></select>
+            <span id="usage"></span>
             <button class="link" id="copyResult" hidden><i data-icon="copy"></i>复制导读</button>
           </div>
           <article id="answer" aria-live="polite"></article>
@@ -93,19 +120,62 @@
       </section>
     </main>
   </div>
+  <dialog id="evidence" aria-label="核对 Git 源码">
+    <h2>核对源码<button class="icon" data-close aria-label="关闭"><i data-icon="close"></i></button></h2>
+    <div id="origin"></div>
+    <div id="sourceText" tabindex="0"></div>
+    <div class="source-actions"><span id="lineHint"></span>
+      <div class="lookup-tools"><button class="link" id="syntaxSource">查语法</button><button class="link" id="contextSource">查背景</button><button id="askLines" class="link">交给 Agent</button></div>
+    </div>
+  </dialog>
+  <dialog id="lookup" aria-labelledby="lookupTitle">
+    <h2 id="lookupTitle">DeepSeek 选区速查<button class="icon" data-close aria-label="关闭"><i data-icon="close"></i></button></h2>
+    <div class="quickTop">
+      <div class="lookup-tools"><button id="syntaxMode" aria-pressed="true">查语法</button><button id="contextMode" aria-pressed="false">查背景</button></div>
+      <button class="link" id="quickModel"></button>
+    </div>
+    <label for="snippet">即将发送的代码<span id="quickSize"></span></label>
+    <textarea id="snippet" spellcheck="false" rows="7"></textarea>
+    <label for="quickQuestion">补充问题（可选）</label>
+    <input id="quickQuestion" maxlength="500" autocomplete="off">
+    <div class="quickBottom">
+      <span>仅发送选区、语言和问题。每次独立查询，按 API 用量计费。</span>
+      <button id="quickSend" class="primary">发送查询</button>
+    </div>
+    <section id="quickAnswer" aria-live="polite" hidden></section>
+  </dialog>
+  <dialog id="task" aria-labelledby="taskTitle">
+    <h2 id="taskTitle">交给 Agent<button class="icon" data-close aria-label="关闭"><i data-icon="close"></i></button></h2>
+    <p>复制任务，粘贴到能读取本地仓库的 Agent 窗口。页面不会自动发送代码。</p>
+    <label for="intent">希望 Agent 做什么</label>
+    <select id="intent"></select>
+    <label for="focus">补充要求</label>
+    <textarea id="focus" rows="2" maxlength="2000" placeholder="可选。例如我只熟悉 Web，帮我对照一下 Native 的实现。"></textarea>
+    <label for="brief">任务预览</label>
+    <textarea id="brief" readonly rows="10" spellcheck="false"></textarea>
+    <div class="buttons"><span id="copyNote" role="status"></span><button id="copyTask" class="primary"><i data-icon="copy"></i>复制任务</button></div>
+  </dialog>
   <dialog id="prefs" aria-labelledby="prefsTitle">
     <h2 id="prefsTitle">DeepSeek 设置<button class="icon" data-close aria-label="关闭"><i data-icon="close"></i></button></h2>
     <p id="keyNote"></p>
     <label for="key">API Key <a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noreferrer">获取密钥 ↗</a></label>
-    <input id="key" type="password" spellcheck="false" autocomplete="off" placeholder="sk-…">
+    <div class="key-row">
+      <input id="key" type="password" spellcheck="false" autocomplete="off" placeholder="sk-…">
+      <button class="secondary" id="test" disabled>获取模型</button>
+    </div>
     <label for="model">模型</label>
-    <select id="model"></select>
-    <p id="testNote" role="status">测试连接只获取模型列表，不会发送代码。</p>
-    <div class="buttons"><button class="secondary" id="test">测试连接</button><button id="save" class="primary">应用设置</button></div>
+    <select id="model" disabled><option value="">请先获取模型列表</option></select>
+    <p id="testNote" role="status"></p>
+    <div class="save-choice">
+      <label><input type="checkbox" id="remember">在本机记住密钥和模型</label>
+      <button class="link" id="forget" hidden>清除本机配置</button>
+    </div>
+    <small id="savedInfo"></small>
+    <div class="buttons"><button class="secondary" data-close>取消</button><button id="save" class="primary" disabled>应用设置</button></div>
   </dialog>
   <dialog id="send" aria-labelledby="sendTitle">
     <h2 id="sendTitle">发送内容预览<button class="icon" data-close aria-label="关闭"><i data-icon="close"></i></button></h2>
-    <p>点击「开始解读」后，下方两段文字会发往 api.deepseek.com，按账户用量计费。请先检查代码与提交说明里是否包含敏感信息。</p>
+    <p>每次解读只发送下方两段文字，不携带之前的回答。请求发往 api.deepseek.com，按账户用量计费。请先检查代码与提交说明里是否包含敏感信息。</p>
     <details><summary>系统提示词</summary><pre id="prompt"></pre></details>
     <h3 id="size"></h3>
     <pre id="material"></pre>

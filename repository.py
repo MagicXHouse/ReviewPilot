@@ -20,7 +20,7 @@ class ReviewError(Exception):
     """A message safe to show in the local UI."""
 
 
-def git(folder, *args):
+def git_process(folder, *args):
     command = [
         "git", "--no-pager", "--literal-pathspecs", "-c", "core.quotepath=false",
         "-c", "core.fsmonitor=false", "-C", str(folder), *args,
@@ -28,6 +28,11 @@ def git(folder, *args):
     env = {k: v for k, v in os.environ.items()
            if k not in ("DEEPSEEK_API_KEY", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")}
     env.update(GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0", GIT_NO_LAZY_FETCH="1")
+    return command, env
+
+
+def git(folder, *args):
+    command, env = git_process(folder, *args)
     try:
         with subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
@@ -70,18 +75,41 @@ def resolve(root, ref):
     return sha
 
 
-def history(path, offset=0, tip=""):
+def history(path, offset=0, tip="", branch_ref=""):
     root = repository(path)
-    try:
-        branch = git(root, "rev-parse", "--abbrev-ref", "HEAD").strip()
-    except ReviewError as exc:
-        raise ReviewError("当前分支还没有可读的提交。") from exc
-    start = resolve(root, tip) if tip else "HEAD"
+    refs = git(root, "for-each-ref", "--sort=refname",
+               "--format=%(refname)%00%(objectname)%00%(HEAD)%00%(symref)%00%(objecttype)",
+               "refs/heads", "refs/remotes")
+    branches = {}
+    active = ""
+    for line in refs.splitlines():
+        ref, sha, marker, target, kind = line.split("\0")
+        if target or kind != "commit":
+            continue
+        if marker == "*":
+            active = ref
+        branches[ref] = sha
+    if not active:
+        try:
+            branches["HEAD"] = git(root, "rev-parse", "--verify", "HEAD^{commit}").strip()
+            active = "HEAD"
+        except ReviewError:
+            if not branches:
+                raise ReviewError("仓库还没有可读的提交。") from None
+            active = next(iter(branches))
+
+    # Only a known full ref can select a branch. No checkout or network fetch.
+    selected = branch_ref or active
+    if selected not in branches:
+        raise ReviewError("分支不存在或已删除，请重新载入仓库。")
+    start = resolve(root, tip) if tip else branches[selected]
     log = git(root, "log", "-z", "--format=%H%x00%an%x00%as%x00%s", "--no-show-signature",
               f"--skip={offset}", f"-n{PAGE + 1}", start, "--").split("\0")
     commits = [dict(zip(("sha", "author", "date", "title"), log[i:i+4]))
                for i in range(0, len(log) - 1, 4)]
-    return dict(path=str(root), name=root.name, branch=branch,
+    name = selected.removeprefix("refs/heads/").removeprefix("refs/remotes/")
+    return dict(path=str(root), name=root.name, branch=name, branchRef=selected,
+                branches=list(branches), activeRef=active,
                 commits=commits[:PAGE], more=len(commits) > PAGE)
 
 

@@ -8,11 +8,16 @@ import sys
 import webbrowser
 
 import deepseek
+import preferences
+import report
 from repository import ReviewError, history, preview
 
 WEB = Path(__file__).resolve().parent / "web"
 ASSETS = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
-          "/style.css": ("style.css", "text/css")}
+          "/style.css": ("style.css", "text/css"), "/reader.css": ("reader.css", "text/css"),
+          "/reader.js": ("reader.js", "text/javascript"),
+          "/lookup.js": ("lookup.js", "text/javascript"),
+          "/tasks.json": ("tasks.json", "application/json")}
 
 
 def pick_folder():
@@ -34,17 +39,27 @@ def handle(route, data, initial):
         return value
 
     if route == "/api/config":
-        return dict(repo=initial, hasKey=deepseek.has_key(), prompt=deepseek.PROMPT,
-                    model=deepseek.DEFAULT_MODEL)
+        return dict(repo=initial, prompt=deepseek.PROMPT, **preferences.status())
+    if route == "/api/settings/save":
+        return preferences.save(field("key"), field("model"))
+    if route == "/api/settings/clear":
+        return preferences.clear()
+    if route == "/api/lookup":
+        return deepseek.lookup(field("key"), field("model"), field("mode"), field("code"),
+                               field("question"), field("language"))
     if route == "/api/pick":
         return {"path": pick_folder()}
     if route == "/api/models":
         return deepseek.models(field("key"))
+    if route == "/api/guides":
+        return report.listing(field("path"), field("sha"))
+    if route == "/api/guide":
+        return report.load_report(field("path"), field("sha"), field("name"))
     if route == "/api/history":
         offset = data.get("offset", 0)
         if type(offset) is not int or not 0 <= offset <= 1_000_000:
             raise ReviewError("提交页码无效。")
-        return history(field("path"), offset, field("tip"))
+        return history(field("path"), offset, field("tip"), field("branchRef"))
     if route in ("/api/preview", "/api/explain"):
         snapshot = preview(field("path"), field("sha"), data.get("expanded") is True)
         if route == "/api/preview":
@@ -80,9 +95,10 @@ class Handler(BaseHTTPRequestHandler):
                 and self.headers.get("Origin", "http://" + host) == "http://" + host)
 
     def do_GET(self):
-        if not self.allowed() or self.path not in ASSETS:
+        path = self.path.partition("?")[0]
+        if not self.allowed() or path not in ASSETS:
             return self.reply(404, {})
-        filename, mime = ASSETS[self.path]
+        filename, mime = ASSETS[path]
         self.reply(200, (WEB / filename).read_bytes(), mime)
 
     def do_POST(self):
@@ -91,7 +107,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403, {"error": "仅允许本机页面访问。"})
         try:
             size = int(self.headers.get("Content-Length", "0"))
-            if not 0 < size <= 32768:
+            if not 0 < size <= 65536:
                 raise ValueError
             data = json.loads(self.rfile.read(size))
             if not isinstance(data, dict):

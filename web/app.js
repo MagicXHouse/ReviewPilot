@@ -28,7 +28,7 @@ for (const node of document.querySelectorAll("[data-icon]")) {
 
 let config, repo, snapshot, result, job, timer;
 const reports = new Map();
-let version = 0, expanded = false, apiKey = "", model = "", verified = false;
+let version = 0, expanded = false, apiKey = "", model = "", models = [];
 const fmt = n => n.toLocaleString("en-US");
 function el(tag, text, cls) {
   const node = document.createElement(tag);
@@ -85,10 +85,30 @@ function list() {
     ? "按回车在仓库中查找此 SHA" : "已加载的记录中没有匹配项";
   $("more").hidden = !repo.more;
 }
-async function openRepo(path) {
+function showBranches(page) {
+  const picker = $("branchPicker");
+  picker.replaceChildren();
+  for (const remote of [false,true]) {
+    const group = el("optgroup");
+    group.label = remote ? "远程分支 · 本地记录" : "本地分支";
+    for (const ref of page.branches) {
+      if (ref.startsWith("refs/remotes/") !== remote) continue;
+      const name = ref === "HEAD" ? "HEAD（分离状态）" : ref.split("/").slice(2).join("/");
+      group.append(new Option(name + (ref===page.activeRef ? "  · 当前" : ""), ref, false, ref===page.branchRef));
+    }
+    if (group.children.length) picker.append(group);
+  }
+  picker.title = "只浏览历史，不会切换工作区 · " + page.branch;
+  $("branches").hidden = false;
+  picker.disabled = false;
+}
+async function openRepo(path, initialSha, branchRef = "") {
   const current = ++version;
   showError();
   repo = snapshot = null;
+  reader.reset();
+  $("branchPicker").disabled = true;
+  if (!branchRef) $("branches").hidden = true;
   $("query").value = "";
   $("query").disabled = $("refresh").disabled = true;
   $("path").value = path;
@@ -97,22 +117,26 @@ async function openRepo(path) {
   $("listHint").hidden = $("empty").hidden = false;
   $("listHint").textContent = "正在读取提交…";
   try {
-    const page = await api("history", {path});
+    const page = await api("history", {path,branchRef});
     if (current !== version) return;
     repo = page;
+    showBranches(page);
     $("path").value = $("path").title = page.path;
     $("query").disabled = $("refresh").disabled = false;
     list();
     $("commits").parentElement.scrollTop = 0;
-    await selectCommit(repo.commits[0].sha);
+    if (initialSha && !repo.commits.some(c=>c.sha.startsWith(initialSha))) $("query").value = initialSha;
+    await selectCommit(initialSha || repo.commits[0].sha);
   } catch (e) {
     if (current !== version) return;
+    $("branches").hidden = true;
     showError(e.message);
     $("listHint").textContent = "选择仓库后显示提交记录";
   }
 }
 $("open").onsubmit = e => { e.preventDefault(); openRepo($("path").value); };
-$("refresh").onclick = () => openRepo(repo.path);
+$("branchPicker").onchange = () => openRepo(repo.path, null, $("branchPicker").value);
+$("refresh").onclick = () => openRepo(repo.path, null, repo.branchRef);
 $("browse").onclick = $("start").onclick = async () => {
   $("browse").disabled = $("start").disabled = true;
   try {
@@ -133,7 +157,8 @@ $("more").onclick = async () => {
   const target = repo;
   $("more").disabled = true;
   try {
-    const page = await api("history", {path:repo.path, offset:repo.commits.length, tip:repo.commits[0].sha});
+    const page = await api("history", {path:repo.path, offset:repo.commits.length,
+      branchRef:repo.branchRef, tip:repo.commits[0].sha});
     if (target !== repo) return;
     repo.commits.push(...page.commits);
     repo.more = page.more;
@@ -149,14 +174,15 @@ async function selectCommit(sha, wide = false) {
   try {
     const data = await api("preview", {path:repo.path, sha, expanded:wide});
     if (version !== current) return;
+    const isResize = snapshot?.sha === data.sha && wide !== expanded;
     snapshot = data;
     expanded = wide;
-    result = reports.get(data.digest);
+    result = reports.get(data.digest)?.at(-1);
     list();
     $("empty").hidden = true;
     $("review").hidden = false;
     $("repoName").textContent = repo.name;
-    $("branch").title = $("branch").textContent = repo.branch;
+    $("branch").title = $("branch").textContent = repo.commits.some(c=>c.sha===data.sha) ? repo.branch : "按 SHA 定位";
     $("sha").textContent = data.sha.slice(0, 10);
     $("title").textContent = data.title;
     $("author").textContent = data.author;
@@ -169,19 +195,17 @@ async function selectCommit(sha, wide = false) {
     const {sensitive, binary, large} = data.skipped;
     const issues = [sensitive && "已排除 " + sensitive + " 个疑似敏感文件",
       binary && "已跳过 " + binary + " 个二进制文件", large && "文件数量或路径过长，已跳过 " + large + " 个文件",
-      data.partial && data.partial + " 个文件仅展示并发送前段差异"].filter(Boolean);
+      data.partial && data.partial + " 个文件仅预览前段差异"].filter(Boolean);
     $("omissions").hidden = !issues.length;
     $("omissions").textContent = issues.join(" · ");
     $("expand").hidden = !wide && !data.partial;
     $("expand").textContent = wide ? "恢复精简范围" : "扩大范围至 65 万字符";
-    $("scopeLabel").textContent = data.files.length
-      ? "开始解读才会发送提交说明和差异 · " + fmt(data.content.length) + " 字符"
-      : "没有可供解读的文本差异";
     $("files").replaceChildren(...data.files.map((file, i) =>
       new Option(file.path + (file.clipped ? "  [片段]" : ""), String(i))));
     $("files").disabled = !data.files.length;
     drawDiff(0);
-    tab(!!result || job?.digest === data.digest);
+    if (isResize) tab(!$("analysis").hidden);
+    else reader.open();
     updateRun();
     if (matchMedia("(max-width: 740px)").matches) $("review").scrollIntoView();
   } catch (e) {
@@ -192,6 +216,7 @@ async function selectCommit(sha, wide = false) {
   }
 }
 function drawDiff(index) {
+  $("diffTools").hidden = true;
   const files = snapshot.files, file = files[index];
   $("prev").disabled = !index;
   $("next").disabled = index >= files.length - 1;
@@ -211,6 +236,8 @@ function drawDiff(index) {
       if (type !== "del") right = String(after++);
     } else if (file && /^(diff --git |index |--- |\+\+\+ )/.test(line)) continue;
     const row = el("div", line, "row " + type);
+    if (left) row.dataset.old = left;
+    if (right) row.dataset.new = right;
     row.dataset.nums = left.padStart(5) + right.padStart(5);
     lines.append(row);
   }
@@ -231,7 +258,7 @@ $("payload").onclick = () => {
 };
 
 // Treat the model's reply as text. Only create the few formatting nodes we support.
-function render(text) {
+function render(text, target = $("answer")) {
   const fragment = document.createDocumentFragment();
   let block;
   for (const line of text.split("\n")) {
@@ -250,15 +277,22 @@ function render(text) {
       fragment.append(p);
     }
   }
-  $("answer").replaceChildren(fragment);
+  target.replaceChildren(fragment);
 }
 function tab(ai) {
+  reader.leave(ai);
   $("aiTab").setAttribute("aria-pressed", String(ai));
   $("diffTab").setAttribute("aria-pressed", String(!ai));
   $("diff").hidden = ai;
   $("analysis").hidden = !ai;
   if (!ai) return;
-  $("modelName").textContent = result?.model || (job?.digest === snapshot.digest ? job.model : model);
+  const editions = reports.get(snapshot.digest) || [];
+  const showEditions = !!result?.text && editions.length > 1;
+  $("modelName").hidden = showEditions;
+  $("modelName").textContent = result?.model || (job?.digest === snapshot.digest ? job.model : model) || "DeepSeek";
+  $("editions").hidden = !showEditions;
+  $("editions").replaceChildren(...editions.map((entry, i) =>
+    new Option("第 " + (i + 1) + " 次 · " + entry.model, String(i), false, entry === result)));
   $("copyResult").hidden = !result?.text;
   $("usage").textContent = result?.usage?.total_tokens ? fmt(result.usage.total_tokens) + " tokens" : "";
   if (result?.text) render(result.text + (result.truncated ? "\n\n**模型输出达到长度上限，导读未完。**" : ""));
@@ -269,16 +303,22 @@ function tab(ai) {
 }
 function updateRun() {
   $("explain").disabled = !!job || !snapshot?.files.length;
-  $("runLabel").textContent = job ? "解读中…" : result?.text ? "重新解读" : "开始解读";
+  $("runLabel").textContent = job ? "解读中…" : result?.text ? "新开解读" : "开始解读";
+  $("explain").title = model ? "使用 " + model + " 独立解读，不带入历史回答" : "先设置 DeepSeek 模型";
 }
+$("editions").onchange = () => {
+  result = reports.get(snapshot.digest)[Number($("editions").value)];
+  tab(true);
+};
 $("diffTab").onclick = () => tab(false);
 $("aiTab").onclick = () => tab(true);
 $("copyResult").onclick = () => copy(result.text);
 $("explain").onclick = async () => {
   if (job || !snapshot) return;
   if ($("path").value !== repo.path) return showError("路径已修改，请按回车读取仓库后再解读。");
-  if (!apiKey && !config.hasKey) return settings();
+  if (!model) return settings();
   const target = snapshot;
+  const previous = result;
   job = {digest:target.digest, model};
   result = null;
   updateRun();
@@ -286,12 +326,14 @@ $("explain").onclick = async () => {
   try {
     const reply = await api("explain", {path:repo.path, sha:target.sha, expanded,
       digest:target.digest, model, key:apiKey});
-    reports.set(target.digest, reply);
+    const editions = reports.get(target.digest) || [];
+    editions.push(reply);
+    reports.set(target.digest, editions);
     if (target.digest === snapshot?.digest) result = reply;
     else toast(target.sha.slice(0, 8) + " 解读已完成，选回该提交即可查看。");
   } catch (e) {
     if (target.digest === snapshot?.digest) {
-      result = reports.get(target.digest) || {error:e.message};
+      result = previous?.text ? previous : {error:e.message};
       if (result.text) toast(e.message);
     } else toast(e.message);
   } finally {
@@ -301,66 +343,148 @@ $("explain").onclick = async () => {
   }
 };
 
-function choices(names, selected) {
-  $("model").replaceChildren(...names.map(name => new Option(name, name, false, name === selected)));
+// Keep the editable settings separate from the applied key and its model list.
+// Invalidate outstanding requests whenever the key changes or the dialog closes.
+let lookup = 0, fetchedKey = null, fetchedModels = [];
+function showModels(names, selected = "", placeholder = "请选择模型") {
+  const hint = new Option(placeholder, "");
+  hint.disabled = true;
+  $("model").replaceChildren(hint, ...names.map(name => new Option(name, name)));
+  $("model").value = names.includes(selected) ? selected : "";
+  $("model").disabled = !names.length;
+  $("save").disabled = !$("model").value;
+}
+function resetLookup() {
+  lookup++;
+  fetchedKey = null;
+  fetchedModels = [];
+  const hasKey = !!$("key").value.trim() || config.hasKey;
+  $("test").disabled = !hasKey;
+  $("test").textContent = "获取模型";
+  $("testNote").className = "";
+  $("testNote").textContent = "获取模型只验证密钥并读取列表，不发送代码。";
+  showModels([], "", hasKey ? "请先获取模型列表" : "请先填写 API Key");
 }
 function settings() {
   $("key").value = apiKey;
-  $("keyNote").textContent = config.hasKey
-    ? "已检测到环境变量 DEEPSEEK_API_KEY。留空即可使用，填写后仅本页覆盖。"
-    : "密钥仅在当前页面内存中使用，刷新后需重新填写。也可设置环境变量 DEEPSEEK_API_KEY。";
-  $("testNote").className = "";
-  $("testNote").textContent = "测试连接只获取模型列表，不会发送代码。";
-  choices([...new Set([model, config.model, "deepseek-v4-pro"])], model);
+  $("keyNote").textContent = config.configError || (config.hasStoredKey
+    ? "已保存本机密钥。留空继续使用，填写可以替换。"
+    : config.hasKey ? "已配置 DEEPSEEK_API_KEY。留空使用环境变量，只保存模型名。"
+    : "先填入 API Key，再获取这个账户可以使用的模型。");
+  $("key").placeholder = config.hasKey ? "留空使用已配置的密钥" : "sk-…";
+  $("remember").checked = !apiKey && (config.saved || config.protected);
+  $("forget").hidden = !config.saved;
+  saveNote();
+  resetLookup();
+  if (models.length) {
+    fetchedKey = apiKey;
+    fetchedModels = models;
+    showModels(models, model);
+    $("test").textContent = "刷新模型";
+    $("testNote").textContent = "需要切换到其他模型时，可刷新模型列表。";
+  }
   $("prefs").showModal();
 }
 function status() {
-  $("connection").textContent = verified ? "已连接" : apiKey || config.hasKey ? "已配置" : "未配置";
-  $("settings").classList.toggle("ready", verified);
+  $("connection").textContent = model || (config.hasKey ? "待选模型" : "未配置");
+  $("settings").classList.toggle("ready", !!model);
+  if ($("lookup").open) quick.refresh();
 }
-let tested = null;
+function saveNote() {
+  const note = config.protected ? "Windows 当前账户加密" : "用户专用文件，明文保存";
+  $("savedInfo").textContent = $("remember").checked
+    ? (config.hasKey && !config.hasStoredKey && !$("key").value.trim() ? "仅保存模型" : note) + " · " + config.configPath
+    : config.saved ? "本次修改仅限当前页。已有的本机配置保留，刷新后恢复。" : "仅限当前页，刷新后清空。";
+}
+$("remember").onchange = saveNote;
 $("settings").onclick = settings;
-$("key").oninput = () => {
-  tested = null;
-  $("testNote").className = "";
-  $("testNote").textContent = "测试连接只获取模型列表，不会发送代码。";
+$("key").oninput = () => { resetLookup(); saveNote(); };
+$("prefs").onclose = () => {
+  $("key").value = "";
+  resetLookup();
 };
-$("prefs").onclose = () => { $("key").value = ""; tested = null; };
 for (const close of document.querySelectorAll("[data-close]")) {
   close.onclick = () => close.closest("dialog").close();
 }
 $("test").onclick = async () => {
+  const id = ++lookup;
   const key = $("key").value.trim();
+  const selected = $("model").value;
+  fetchedKey = null;
+  fetchedModels = [];
   $("test").disabled = true;
   $("testNote").className = "";
-  $("testNote").textContent = "正在连接 DeepSeek…";
+  $("testNote").textContent = "正在获取可用模型…";
+  showModels([], "", "正在获取…");
+  const current = () => id === lookup && $("prefs").open && key === $("key").value.trim();
   try {
     const data = await api("models", {key});
-    if (!$("prefs").open || key !== $("key").value.trim()) return;
-    choices(data.models, $("model").value);
-    tested = key;
-    $("testNote").textContent = "已连接，获取到 " + data.models.length + " 个可用模型。";
+    if (!current()) return;
+    fetchedKey = key;
+    fetchedModels = data.models;
+    showModels(fetchedModels, selected);
+    $("test").textContent = "刷新模型";
+    $("testNote").textContent = "已连接，获取到 " + fetchedModels.length + " 个可用模型。";
   } catch (e) {
-    tested = null;
-    if (key === apiKey) { verified = false; status(); }
+    if (!current()) return;
+    showModels([], "", "未获取到模型");
     $("testNote").className = "error";
     $("testNote").textContent = e.message;
-  } finally { $("test").disabled = false; }
+  } finally {
+    if (current()) $("test").disabled = false;
+  }
 };
-$("save").onclick = () => {
-  const key = $("key").value.trim();
-  verified = tested === key || (verified && key === apiKey);
-  apiKey = key;
-  model = $("model").value;
+$("model").onchange = () => {
+  $("save").disabled = !fetchedModels.includes($("model").value);
+};
+async function updateSaved(clear, key, selected) {
+  const controls = ["test", "save", "forget", "key", "model", "remember"].map($);
+  const disabled = controls.map(node=>node.disabled);
+  controls.forEach(node=>node.disabled=true);
+  try {
+    const info = clear ? await api("settings/clear") : await api("settings/save", {key,model:selected});
+    Object.assign(config, info);
+    return true;
+  } catch (error) {
+    $("testNote").className = "error";
+    $("testNote").textContent = error.message;
+    return false;
+  } finally { controls.forEach((node,i)=>node.disabled=disabled[i]); }
+}
+$("forget").onclick = async () => {
+  if (!await updateSaved(true)) return;
+  apiKey = model = "";
+  models = [];
   status();
   $("prefs").close();
-  if (!$("analysis").hidden && snapshot) tab(true);
+  toast("已清除本机配置，环境变量未改动。");
+};
+$("save").onclick = async () => {
+  if (fetchedKey !== $("key").value.trim() || !fetchedModels.includes($("model").value)) {
+    resetLookup();
+    return;
+  }
+  const key = fetchedKey, selected = $("model").value, available = fetchedModels;
+  const persist = $("remember").checked;
+  if (persist && !await updateSaved(false,key,selected)) return;
+  apiKey = persist ? "" : key;
+  model = selected;
+  models = available;
+  status();
+  $("prefs").close();
+  if (snapshot) {
+    updateRun();
+    if (!$("analysis").hidden) tab(true);
+  }
 };
 async function init() {
   config = await api("config");
-  model = config.model;
+  model = config.savedModel || "";
+  if (model) models = [model];
+  $("settings").disabled = false;
   $("prompt").textContent = config.prompt;
   status();
-  if (config.repo) await openRepo(config.repo);
+  const commit = new URLSearchParams(location.search).get("commit") || "";
+  if (config.repo) await openRepo(config.repo, /^[a-f0-9]{7,64}$/i.test(commit) ? commit : "");
 }
-init().catch(e => showError(e.message));
+window.addEventListener("DOMContentLoaded", () => init().catch(e => showError(e.message)));

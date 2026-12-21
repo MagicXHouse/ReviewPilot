@@ -1,0 +1,53 @@
+# 组件选择与协议 1.0
+
+以 [最小报告](minimal.json) 的字段为准。命令 `python report.py --schema` 输出可机读的 JSON Schema。校验器还会检查图和引用关系并从 Git 核实行号。所有 ID 用字母、数字、下划线、短横线，最多 64 字符。章节、块和结论不得共用 ID。
+
+- `snapshot` 指定完整小写 SHA。commit 模式的 base 是第一父提交，初始提交为 null。range 模式允许指定更早的祖先，适合 PR。不要擅自扩大比较范围。
+- `sources` 的 path 使用 Git 仓库相对路径和正斜杠。lines 为含首尾的正整数数组，每处最多 150 行。side 为 base 或 head。kind 默认为 source，测试必须标 test，另可用 doc、config。不要复制源码。引用未修改的调用者也可以。
+- `claims` 每条只说明一件可独立核对的事。fact 直接可读，inference 有前提的推断，derivation 是按明确输入推演的结果。三者都要有 refs。跨版本判断给两侧证据。open 可以没有引用，但必须在 gaps 里补一条 `{"target":"该结论ID","reason":"缺什么","next":"具体如何验证"}`。其他 gap 可指向 root、页面或块。
+- `lead` 是首页摘要的结论 ID 列表。`pages` 的顺序就是阅读顺序。kind 可以是 overview、architecture、guide、risk、detail。每章 1 至 8 个块。避免把每个章节都套进相同模板。
+
+下列片段放进 blocks 数组。引用 ID 均为示意，需要关联本报告的真实对象。
+
+## 解释与阅读顺序
+
+读者只需要理解一句话时用 explain。希望他亲自看分支时，给出 code 和 focus。跨文件时用 related。概念补充放进折叠的 aside。
+
+```json
+[
+  {"id":"b1","type":"explain","items":["c1"]},
+  {"id":"b2","type":"code","title":"判定入口","ref":"s1","focus":"看等号归到哪一支，再看返回值由谁使用。"},
+  {"id":"b3","type":"related","items":[{"ref":"s2","label":"追到调用方","focus":"返回 false 时，调用方还会更新界面吗？"}]},
+  {"id":"b4","type":"aside","title":"为什么保留上次的值？","items":["c2"]}
+]
+```
+
+## 前后变化
+
+diff 的 before 和 after 用源码 ID。确有新增或删除时可以一侧为 null。图只在能够帮助定位执行阶段、分支或资源所有权时使用。节点引用结论 ID，before 对应 base，after 对应 head。比较图必须有两侧证据。单侧图 mode 选 head 或 base，另一侧填 null。节点按阅读顺序排列，pageId 可选。每图至多 12 个节点。边表示 call 调用、data 数据传递、order 先后顺序、owns 所有权，有条件的边要在结论里讲明条件。推断关系引用 inference。
+
+```json
+{
+  "id":"flow","type":"graph","mode":"compare","title":"折扣计算发生在哪里",
+  "nodes":[
+    {"id":"order","label":"取得订单","before":"oldInput","after":"newInput"},
+    {"id":"discount","label":"核对门槛","before":"oldRule","after":"newRule","pageId":"threshold"}
+  ],
+  "edges":[
+    {"from":"order","to":"discount","side":"base","kind":"data","claim":"oldRule"},
+    {"from":"order","to":"discount","side":"head","kind":"data","claim":"newRule"}
+  ]
+}
+```
+
+## 推演和核查
+
+trace 所有单元格写字符串，列数一致，setup 交代初始状态。test 写清断言和未验证的边界。check 写可动手复现的步骤。三者按需要选用。
+
+```json
+[
+  {"id":"cases","type":"trace","claim":"c3","setup":"不考虑运费和叠加优惠。","columns":["金额","旧版","新版"],"rows":[["99","否","否"],["100","否","是"]]},
+  {"id":"tests","type":"test","refs":["test1"],"claim":"c4","limit":"用例没有覆盖先退款再结算。"},
+  {"id":"manual","type":"check","claim":"c5","question":"退款后还能打折吗？","action":"下单 101 元，再退 2 元后结算。","expect":"按净额计算时应退出优惠分支。"}
+]
+```

@@ -1,0 +1,187 @@
+"""One source of truth for the exportable JSON Schema and the small validator."""
+import re
+
+from repository import ReviewError
+
+
+def text(limit=2000):
+    return dict(type="string", minLength=1, maxLength=limit)
+
+
+def one(*values):
+    return {"enum": list(values)}
+
+
+def obj(**fields):
+    return dict(type="object", properties={k.rstrip("?"): v for k, v in fields.items()},
+                required=[k for k in fields if not k.endswith("?")], additionalProperties=False)
+
+
+def many(item, minimum=1, maximum=256):
+    return dict(type="array", items=item, minItems=minimum, maxItems=maximum)
+
+
+def nullable(schema):
+    return dict(anyOf=[schema, dict(type="null")])
+
+
+ID = dict(type="string", pattern=r"^[A-Za-z0-9_-]{1,64}$")
+SHA = dict(type="string", pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+SIDE = one("base", "head")
+CLAIM = obj(id=ID, kind=one("fact", "derivation", "inference", "open"),
+            text=text(), refs=many(ID, 0, 32))
+SOURCE = obj(id=ID, side=SIDE, path=text(700),
+             lines=many(dict(type="integer", minimum=1), 2, 2),
+             **{"kind?": one("source", "test", "doc", "config"), "blob?": SHA,
+                "changes?": many(ID, 0)})
+NODE = obj(id=ID, label=text(70), before=nullable(ID), after=nullable(ID), **{"pageId?": ID})
+EDGE = obj(**{"from": ID}, to=ID, side=SIDE, kind=one("call", "data", "order", "owns"), claim=ID)
+BLOCKS = {
+    "explain": dict(items=many(ID)),
+    "aside": dict(title=text(120), items=many(ID)),
+    "code": dict(ref=ID, focus=text()),
+    "diff": dict(before=nullable(ID), after=nullable(ID), claim=ID),
+    "related": dict(items=many(obj(ref=ID, label=text(100), focus=text()), 1, 24)),
+    "trace": dict(setup=text(), columns=many(text(80), 1, 12),
+                  rows=many(many(text(500), 1, 12), 1, 60), claim=ID),
+    "check": dict(question=text(), action=text(), expect=text(), claim=ID),
+    "test": dict(refs=many(ID), limit=text(), claim=ID),
+    "graph": dict(mode=one("base", "head", "compare"), nodes=many(NODE, 1, 12),
+                  edges=many(EDGE, 0, 50)),
+}
+SHAPES = [obj(id=ID, type=one(name), **fields,
+              **({} if "title" in fields else {"title?": text(160)}))
+          for name, fields in BLOCKS.items()]
+PAGE = obj(id=ID, title=text(100), question=text(350),
+           kind=one("overview", "architecture", "guide", "risk", "detail"),
+           blocks=many(dict(anyOf=SHAPES), 1, 8))
+REPORT = obj(type=one("report"), title=text(160), lead=many(ID, 1, 10),
+             claims=many(CLAIM, 1, 640), pages=many(PAGE, 1, 80),
+             gaps=many(obj(target=ID, reason=text(), next=text()), 0))
+SCHEMA = obj(schemaVersion=one("1.0"),
+             snapshot=obj(head=SHA, base=nullable(SHA),
+                          **{"id?": text(), "repoId?": text(), "compareMode?": one("commit", "range")}),
+             sources=many(SOURCE, 1, 800), report=REPORT, **{"changes?": many({"type":"object"}, 0, 5000)})
+
+
+def require(ok, message):
+    if not ok:
+        raise ReviewError(message)
+
+
+def shape(value, spec, path="$"):
+    """Only the JSON Schema keywords used above, with errors local to the failed block."""
+    if "anyOf" in spec:
+        if spec["anyOf"] is SHAPES:
+            kind = value.get("type") if isinstance(value, dict) else None
+            require(isinstance(kind, str) and kind in BLOCKS, f"{path}.type 不支持该组件。")
+            return shape(value, SHAPES[list(BLOCKS).index(kind)], path)
+        if value is not None:
+            shape(value, spec["anyOf"][0], path)
+        return
+    if "enum" in spec:
+        require(value in spec["enum"], f"{path} 应为 {' / '.join(spec['enum'])}。")
+        return
+    kind = spec["type"]
+    types = dict(object=dict, array=list, string=str, integer=int)
+    require(type(value) is types[kind], f"{path} 需要 {kind}。")
+    if kind == "object" and "properties" in spec:
+        for key in spec["required"]:
+            require(key in value, f"{path} 缺少 {key}。")
+        for key, item in value.items():
+            require(key in spec["properties"], f"{path} 不支持字段 {key[:80]}。")
+            shape(item, spec["properties"][key], f"{path}.{key}")
+    elif kind == "array":
+        lo, hi = spec["minItems"], spec["maxItems"]
+        require(lo <= len(value) <= hi, f"{path} 元素数量应为 {lo} 至 {hi}。")
+        for index, element in enumerate(value):
+            shape(element, spec["items"], f"{path}[{index}]")
+    elif kind == "string":
+        require(value.strip() and "\0" not in value and len(value) <= spec.get("maxLength", 2000),
+                f"{path} 为空或超出长度限制。")
+        if "pattern" in spec:
+            require(re.fullmatch(spec["pattern"], value), f"{path} 格式不正确。")
+    elif kind == "integer":
+        require(value >= spec["minimum"], f"{path} 必须为正数。")
+
+
+def indexed(items, label):
+    lookup = {item["id"]: item for item in items}
+    require(len(items) == len(lookup), f"{label} 中存在重复 ID。")
+    return lookup
+
+
+def validate(data):
+    shape(data, SCHEMA)
+    report = data["report"]
+    blocks = [b for page in report["pages"] for b in page["blocks"]]
+    sources = indexed(data["sources"], "sources")
+    claims = indexed(report["claims"], "claims")
+    pages = indexed(report["pages"], "pages")
+    targets = {"root", *pages, *claims, *indexed(blocks, "blocks")}
+    require(len(targets) == 1 + len(pages) + len(claims) + len(blocks),
+            "章节、结论、内容块不可共用 ID 或使用 root。")
+    gaps = {item["target"] for item in report["gaps"]}
+    require(gaps <= targets, "gaps.target 引用了不存在的对象。")
+
+    def source(ref, owner, side=None):
+        require(ref in sources, f"{owner} 的源码引用 {ref} 不存在。")
+        require(not side or sources[ref]["side"] == side, f"{owner} 的 {ref} 必须来自 {side}。")
+
+    def claim(ref, owner, side=None):
+        require(ref in claims, f"{owner} 引用了不存在的结论 {ref}。")
+        if side:
+            require(any(sources[s]["side"] == side for s in claims[ref]["refs"]),
+                    f"{owner} 的结论 {ref} 缺少 {side} 版本的源码。")
+
+    for cid, c in claims.items():
+        for ref in c["refs"]:
+            source(ref, cid)
+        if c["kind"] == "open":
+            require(cid in gaps, f"{cid} 待确认，须添加对应 gap。")
+        else:
+            require(c["refs"], f"{cid} 没有引用依据。")
+    for ref in report["lead"]:
+        claim(ref, "lead")
+    for block in blocks:
+        key, kind = block["id"], block["type"]
+        if "claim" in block:
+            claim(block["claim"], key)
+        if kind in ("explain", "aside"):
+            for ref in block["items"]:
+                claim(ref, key)
+        elif kind == "code":
+            source(block["ref"], key)
+        elif kind == "test":
+            for ref in block["refs"]:
+                source(ref, key)
+                require(sources[ref].get("kind") == "test", f"{key} 的 {ref} 需要标为 test。")
+        elif kind == "related":
+            for item in block["items"]:
+                source(item["ref"], key)
+        elif kind == "diff":
+            require(block["before"] or block["after"], f"{key} 没有对照内容。")
+            for field, side in (("before", "base"), ("after", "head")):
+                if block[field]:
+                    source(block[field], key, side)
+        elif kind == "trace":
+            require(all(len(row) == len(block["columns"]) for row in block["rows"]),
+                    f"{key} 行列数量不一致。")
+        elif kind == "graph":
+            nodes = indexed(block["nodes"], key)
+            sides = set()
+            for n in nodes.values():
+                require(n["before"] or n["after"], f"{key} 节点缺少结论。")
+                require("pageId" not in n or n["pageId"] in pages, f"{key} 引用了不存在的章节。")
+                for field, side in (("before", "base"), ("after", "head")):
+                    if n[field]:
+                        sides.add(side)
+                        claim(n[field], key, side)
+            require(sides == ({"base", "head"} if block["mode"] == "compare" else {block["mode"]}),
+                    f"{key} 图的版本与 mode 不匹配。")
+            for edge in block["edges"]:
+                side = edge["side"]
+                for ref in (edge["from"], edge["to"]):
+                    require(ref in nodes and nodes[ref]["before" if side == "base" else "after"],
+                            f"{key} 在 {side} 缺少节点 {ref}。")
+                claim(edge["claim"], key, side)

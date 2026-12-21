@@ -9,6 +9,7 @@ from urllib.error import HTTPError
 
 import app
 import deepseek
+import preferences
 import repository as repo
 
 
@@ -87,7 +88,7 @@ class GitTests(unittest.TestCase):
             self.assertEqual(full["partial"], 0)
             self.assertIn("+bbb", short["content"])
             request = dict(path=self.path, sha=sha, digest=short["digest"], expanded=True,
-                           key="test", model=deepseek.DEFAULT_MODEL)
+                           key="test", model="deepseek-test")
             reply = {"choices": [{"message": {"content": "导读"}}]}
             with patch.object(deepseek, "request", return_value=reply) as remote:
                 with self.assertRaises(repo.ReviewError):
@@ -105,9 +106,116 @@ class GitTests(unittest.TestCase):
             with self.assertRaises(repo.ReviewError):
                 repo.preview(self.path, invalid)
 
+    def test_branch_browser_is_read_only_and_paged(self):
+        file = self.root / "file"
+        file.write_text("first")
+        base = self.commit("first")
+        self.git("checkout", "-b", "feature/test")
+        file.write_text("feature")
+        tip = self.commit("second")
+        self.git("checkout", "main")
+        self.git("update-ref", "refs/remotes/origin/topic", tip)
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/topic")
+        file.write_text("uncommitted")
+        with patch.object(repo, "PAGE", 1):
+            info = repo.history(self.path)
+            self.assertEqual(info["branchRef"], "refs/heads/main")
+            self.assertNotIn("refs/remotes/origin/HEAD", info["branches"])
+            for ref in ("refs/heads/feature/test", "refs/remotes/origin/topic"):
+                page = app.handle("/api/history", {"path": self.path, "branchRef": ref}, "")
+                self.assertEqual(page["commits"][0]["sha"], tip)
+                self.assertEqual(page["branchRef"], ref)
+                self.assertEqual(repo.history(self.path, 1, tip, ref)["commits"][0]["sha"], base)
+        with self.assertRaises(repo.ReviewError):
+            repo.history(self.path, branch_ref="--all")
+        self.assertEqual(self.git("branch", "--show-current"), "main")
+        self.assertEqual(file.read_text(), "uncommitted")
+        file.write_text("first")
+        self.git("checkout", "--detach", base)
+        self.assertEqual(repo.history(self.path)["branchRef"], "HEAD")
+
 
 class DeepSeekTests(unittest.TestCase):
-    @patch("deepseek.os.environ", {"DEEPSEEK_API_KEY": "unit-test-key"})
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        mock_file = patch.object(preferences, "CONFIG", Path(temp.name) / "private" / "config.json")
+        mock_file.start()
+        self.addCleanup(mock_file.stop)
+
+    @patch("preferences.os.environ", {})
+    def test_local_preferences_and_clear(self):
+        token = "unit-test-only-credential"
+        saved = app.handle("/api/settings/save", {"key": token, "model": "current"}, "")
+        self.assertTrue(saved["saved"])
+        self.assertNotIn(token, json.dumps(saved))
+        self.assertNotIn(token, json.dumps(app.handle("/api/config", {}, "")))
+        self.assertEqual(preferences.get_key(""), token)
+        self.assertEqual(preferences.get_key("temporary"), "temporary")
+        if saved["protected"]:
+            self.assertNotIn(token, preferences.CONFIG.read_text())
+        else:
+            self.assertEqual(preferences.CONFIG.stat().st_mode & 0o077, 0)
+        preferences.save("", "changed")
+        self.assertEqual(preferences.load(), (token, "changed"))
+        self.assertFalse(app.handle("/api/settings/clear", {}, "")["hasKey"])
+        self.assertFalse(preferences.CONFIG.exists())
+
+    @patch("preferences.os.environ", {"DEEPSEEK_API_KEY": "env-only"})
+    def test_environment_secret_is_never_copied(self):
+        preferences.save("", "my-model")
+        self.assertNotIn("env-only", preferences.CONFIG.read_text())
+        self.assertEqual(preferences.get_key(""), "env-only")
+        self.assertFalse(preferences.status()["hasStoredKey"])
+        preferences.CONFIG.write_text("{")
+        self.assertTrue(preferences.status()["configError"])
+        self.assertTrue(preferences.clear()["hasKey"])
+
+    @patch("deepseek.request")
+    def test_lookup_uses_only_selection_and_no_history(self, remote):
+        remote.return_value = {"choices": [{"message": {"content": "answer"}}]}
+        for mode in ("syntax", "background"):
+            extra = dict(sha="ignored", path="ignored", history="ignored", diff="ignored")
+            app.handle("/api/lookup", dict(**extra, model="test", mode=mode, language="TypeScript",
+                                           code="x ??= 3", question="why?"), "")
+            messages = remote.call_args.args[1]["messages"]
+            self.assertEqual([m["role"] for m in messages], ["system", "user"])
+            self.assertEqual(json.loads(messages[1]["content"]),
+                             dict(language="TypeScript", code="x ??= 3", question="why?"))
+        for code in ("", " " * 5, "a" * 6001):
+            with self.assertRaises(repo.ReviewError):
+                app.handle("/api/lookup", dict(model="test", mode="syntax", code=code), "")
+        self.assertEqual(remote.call_count, 2)
+
+    @patch("deepseek.request")
+    def test_models_come_only_from_discovery(self, remote):
+        self.assertNotIn("model", app.handle("/api/config", {}, ""))
+        remote.assert_not_called()
+        remote.return_value = {"data": [{"id": "next-1"}, {"id": "next-1"}, {"id": "next-2"}]}
+        self.assertEqual(app.handle("/api/models", {"key": "one"}, "")["models"],
+                         ["next-1", "next-2"])
+        remote.assert_called_once_with("one")
+        for data in ([], None, [{"id": None}, {"id": ""}]):
+            remote.return_value = {"data": data}
+            with self.assertRaises(repo.ReviewError):
+                app.handle("/api/models", {"key": "two"}, "")
+        with self.assertRaises(repo.ReviewError):
+            deepseek.explain("two", "", {"files": [{}], "content": "diff"})
+
+    @patch("deepseek.request")
+    def test_each_explanation_has_independent_messages(self, remote):
+        remote.return_value = {"choices": [{"message": {"content": "previous answer"}}]}
+        for model, material in (("first", "change A"), ("second", "change A"), ("second", "change B")):
+            deepseek.explain("key", model, {"files": [{}], "content": material})
+            payload = remote.call_args.args[1]
+            self.assertEqual(payload["model"], model)
+            self.assertEqual(payload["messages"], [
+                {"role": "system", "content": deepseek.PROMPT},
+                {"role": "user", "content": material},
+            ])
+        self.assertEqual(remote.call_count, 3)
+
+    @patch("preferences.os.environ", {"DEEPSEEK_API_KEY": "unit-test-key"})
     @patch("deepseek.urllib.request.build_opener")
     def test_official_request_shape_and_env_key(self, opener):
         send = opener.return_value.open
@@ -133,7 +241,7 @@ class DeepSeekTests(unittest.TestCase):
         with self.assertRaisesRegex(repo.ReviewError, "401") as caught:
             deepseek.models("private")
         self.assertNotIn("private", str(caught.exception))
-        with patch("deepseek.os.environ", {}):
+        with patch("preferences.os.environ", {}):
             with self.assertRaisesRegex(repo.ReviewError, "API Key"):
                 deepseek.models("")
         opener.return_value.open.assert_called_once()

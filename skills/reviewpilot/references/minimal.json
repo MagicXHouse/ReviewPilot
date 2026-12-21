@@ -1,0 +1,39 @@
+{
+  "schemaVersion": "1.0",
+  "snapshot": {
+    "base": "1111111111111111111111111111111111111111",
+    "head": "2222222222222222222222222222222222222222",
+    "compareMode": "commit"
+  },
+  "sources": [
+    {"id": "old", "side": "base", "path": "src/discount.ts", "lines": [8, 10]},
+    {"id": "new", "side": "head", "path": "src/discount.ts", "lines": [8, 10]}
+  ],
+  "report": {
+    "type": "report",
+    "title": "满额优惠包含门槛金额",
+    "lead": ["boundary"],
+    "claims": [
+      {
+        "id": "boundary",
+        "kind": "fact",
+        "text": "订单刚好 100 元时，以前不打折，现在能享受优惠。入口处的比较从大于改成了大于等于。",
+        "refs": ["old", "new"]
+      }
+    ],
+    "pages": [
+      {
+        "id": "threshold",
+        "kind": "detail",
+        "title": "刚好满额",
+        "question": "订单正好 100 元，折扣会生效吗？",
+        "blocks": [
+          {"id": "comparison", "type": "diff", "before": "old", "after": "new", "claim": "boundary"},
+          {"id": "verify", "type": "check", "claim": "boundary", "question": "门槛两侧的行为是否保持？",
+           "action": "分别输入 99、100 和 101 元，观察折扣分支。", "expect": "只有 100 元这一组的结果应当变化。"}
+        ]
+      }
+    ],
+    "gaps": []
+  }
+}

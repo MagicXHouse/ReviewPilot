@@ -6,9 +6,11 @@
   <title>ReviewPilot · 提交导读</title>
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/reader.css">
+  <link rel="stylesheet" href="/files.css">
   <script defer src="/app.js"></script>
   <script defer src="/reader.js"></script>
   <script defer src="/lookup.js"></script>
+  <script defer src="/files.js"></script>
 </head>
 <body>
   <header>
@@ -39,6 +41,12 @@
         <select id="branchPicker" aria-label="浏览分支"></select>
       </section>
       <section id="outline" hidden></section>
+      <section id="filePane" hidden>
+        <h2><span id="fileCount">变更文件</span><button class="link" id="rateFiles">请 Agent 评级</button></h2>
+        <div class="field"><i data-icon="search"></i><input id="fileFilter" type="search" autocomplete="off" spellcheck="false" aria-label="按路径搜索文件" placeholder="搜索文件或目录"></div>
+        <div id="priorityFilters" aria-label="按重要度筛选"></div>
+        <div id="fileRows"></div>
+      </section>
       <section class="history">
         <h2>提交记录<button class="icon" id="refresh" aria-label="刷新记录" title="刷新记录" disabled><i data-icon="refresh"></i></button></h2>
         <form id="find" class="field">
@@ -80,13 +88,17 @@
           <button class="primary" id="mission"><i data-icon="copy"></i>交给 Agent</button>
           <button class="primary" id="explain"><i data-icon="spark"></i><span id="runLabel">开始解读</span></button>
         </div>
-        <section id="guide" hidden>
-          <div id="reportBar">
+        <div id="reportBar">
+            <span id="reportCount" hidden></span>
             <select id="reportNames" aria-label="切换报告" hidden></select>
             <span id="reportState" role="status"></span>
+            <button id="parallelTask" class="link" title="复制同一份任务，交给多个 Agent 同时生成报告">＋ 并行评审</button>
             <button id="reloadGuide" class="link"><i data-icon="refresh"></i>刷新</button>
-          </div>
-          <div id="guideError" role="alert" hidden></div>
+            <button id="deleteGuide" class="link" hidden>删除报告</button>
+        </div>
+        <div id="guideUndo" hidden><span id="trashNote"></span><button id="restoreGuide" class="link">撤销删除</button></div>
+        <div id="guideError" role="alert" hidden></div>
+        <section id="guide" hidden>
           <div id="paper" tabindex="0"></div>
         </section>
         <div class="scope">
@@ -107,6 +119,7 @@
             <button class="icon" id="prev" title="上个文件" aria-label="上个文件"><i data-icon="up"></i></button>
             <button class="icon" id="next" title="下个文件" aria-label="下个文件"><i data-icon="down"></i></button>
           </div>
+          <div id="fileInfo"></div>
           <div id="code" tabindex="0" aria-label="Git 差异"></div>
         </section>
         <section class="panel" id="analysis" hidden>
@@ -120,6 +133,13 @@
       </section>
     </main>
   </div>
+  <dialog id="deleteModal" aria-labelledby="deleteTitle">
+    <h2 id="deleteTitle">删除这份报告？</h2>
+    <p id="deleteTarget"></p>
+    <p>报告会移入本机的 .trash 目录。其他报告和 Git 文件保持不变。</p>
+    <p id="deleteError" class="error" role="alert" hidden></p>
+    <div class="buttons"><button class="secondary" data-close>取消</button><button id="confirmDelete" class="primary">删除报告</button></div>
+  </dialog>
   <dialog id="evidence" aria-label="核对 Git 源码">
     <h2>核对源码<button class="icon" data-close aria-label="关闭"><i data-icon="close"></i></button></h2>
     <div id="origin"></div>
@@ -149,6 +169,7 @@
     <p>复制任务，粘贴到能读取本地仓库的 Agent 窗口。页面不会自动发送代码。</p>
     <label for="intent">希望 Agent 做什么</label>
     <select id="intent"></select>
+    <p id="parallelHint" hidden>同一份任务可粘贴给多个 Agent。各自运行分配命令后会得到独立文件名，写完后即可在报告列表切换。</p>
     <label for="focus">补充要求</label>
     <textarea id="focus" rows="2" maxlength="2000" placeholder="可选。例如我只熟悉 Web，帮我对照一下 Native 的实现。"></textarea>
     <label for="brief">任务预览</label>

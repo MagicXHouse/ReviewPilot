@@ -113,53 +113,96 @@ def history(path, offset=0, tip="", branch_ref=""):
                 commits=commits[:PAGE], more=len(commits) > PAGE)
 
 
-def patch_parts(root, sha, parents, expanded):
-    # For merges, show the net change relative to the first parent.
-    if parents:
-        base, revisions = ["diff"], [parents[0], sha]
+def diff_args(sha, parent):
+    if parent:
+        base, revisions = ["diff"], [parent, sha]
     else:
         base, revisions = ["diff-tree", "--root", "--no-commit-id", "-r"], [sha]
-    base += ["--no-renames", "--no-ext-diff", "--no-textconv", "--no-color",
+    base += ["--find-renames=50%", "--no-ext-diff", "--no-textconv", "--no-color",
              "--ignore-submodules=none"]
-    stats = git(root, *base, "--numstat", "-z", *revisions, "--")
+    return base, revisions
+
+
+def changes(root, sha, parent):
+    # --raw gives A/M/D/R/T even for empty files. --numstat shares its order,
+    # but renamed paths occupy a separate pair of NUL-delimited fields.
+    base, revisions = diff_args(sha, parent)
+    raw = git(root, *base, "--raw", "--numstat", "-z", *revisions, "--")
+    parts = raw.split("\0")
+    records, i = [], 0
+    while i < len(parts) and parts[i].startswith(":"):
+        code = parts[i].rsplit(" ", 1)[1][0]
+        old = parts[i+1] if code == "R" else None
+        i += 2 if old else 1
+        records.append(dict(path=parts[i], previous=old, status=code))
+        i += 1
+    for entry in records:
+        plus, minus, name = parts[i].split("\t", 2)
+        i += 1
+        if not name:
+            if parts[i] != entry["previous"]:
+                raise ReviewError("重命名记录不一致，请重新读取提交。")
+            name = parts[i+1]
+            i += 2
+        if name != entry["path"]:
+            raise ReviewError("无法对应 Git 文件统计。")
+        entry.update(added=int(plus) if plus != "-" else None,
+                     deleted=int(minus) if minus != "-" else None)
+    return records
+
+
+def patch_parts(root, sha, parents, expanded):
+    parent = parents[0] if parents else None
+    base, revisions = diff_args(sha, parent)
+    entries = changes(root, sha, parent)
     paths, skipped = [], {"sensitive": 0, "binary": 0, "large": 0}
+    selected = []
     added = deleted = path_size = 0
-    for row in stats.split("\0"):
-        if not row:
-            continue
-        plus, minus, name = row.split("\t", 2)
-        if plus.isdigit():
-            added += int(plus)
-            deleted += int(minus)
-        if SECRET_PATH.search(name):
-            skipped["sensitive"] += 1
-        elif plus == "-":
-            skipped["binary"] += 1
-        elif len(paths) >= 150 or path_size + len(name) > 18000:
-            skipped["large"] += 1
+    for entry in entries:
+        added += entry["added"] or 0
+        deleted += entry["deleted"] or 0
+        names = [entry["path"]]
+        if entry["previous"]:
+            names.append(entry["previous"])
+        length = sum(map(len, names))
+        if any(SECRET_PATH.search(name) for name in names):
+            reason = "sensitive"
+        elif entry["added"] is None:
+            reason = "binary"
+        elif len(selected) >= 150 or path_size + length > 18000:
+            reason = "large"
         else:
-            paths.append(name)
-            path_size += len(name)
+            paths.extend(names)
+            path_size += length
+            selected.append(entry)
+            continue
+        skipped[reason] += 1
+        entry["skipped"] = reason
     files = []
     if paths:
         raw = git(root, *base, "--patch", "--unified=3", "--src-prefix=a/", "--dst-prefix=b/",
                   *revisions, "--", *paths)
         blocks = re.split(r"(?m)(?=^diff --git )", raw)[1:]
-        if len(blocks) != len(paths):
+        # Type changes may have separate removal and creation patches.
+        if len(blocks) != len(selected) and len(blocks) == len(selected) + sum(
+                f["status"] == "T" for f in selected):
+            chunks = iter(blocks)
+            blocks = [next(chunks) + (next(chunks) if f["status"] == "T" else "") for f in selected]
+        if len(blocks) != len(selected):
             raise ReviewError("无法可靠匹配差异与文件，请选择其他提交。")
         # Give short files their full diff and share the remaining space among large ones.
         budget, limits = EXPANDED_LIMIT if expanded else PATCH_LIMIT, {}
         for i, index in enumerate(sorted(range(len(blocks)), key=lambda k: len(blocks[k]))):
             limits[index] = min(len(blocks[index]), budget // (len(blocks) - i))
             budget -= limits[index]
-        for i, (name, block) in enumerate(zip(paths, blocks)):
+        for i, (entry, block) in enumerate(zip(selected, blocks)):
             clipped = limits[i] < len(block)
             text = block[:limits[i]]
             if clipped and "\n" in text:
                 text = text.rsplit("\n", 1)[0] + "\n"
-            files.append(dict(path=name, patch=text, clipped=clipped))
+            files.append(dict(path=entry["path"], patch=text, clipped=clipped))
     return dict(files=files, added=added, deleted=deleted, skipped=skipped,
-                total=len(paths) + sum(skipped.values()))
+                total=len(entries), changes=entries)
 
 
 def preview(path, ref, expanded=False):

@@ -17,6 +17,7 @@ ASSETS = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascri
           "/style.css": ("style.css", "text/css"), "/reader.css": ("reader.css", "text/css"),
           "/reader.js": ("reader.js", "text/javascript"),
           "/lookup.js": ("lookup.js", "text/javascript"),
+          "/files.js": ("files.js", "text/javascript"), "/files.css": ("files.css", "text/css"),
           "/tasks.json": ("tasks.json", "application/json")}
 
 
@@ -55,6 +56,9 @@ def handle(route, data, initial):
         return report.listing(field("path"), field("sha"))
     if route == "/api/guide":
         return report.load_report(field("path"), field("sha"), field("name"))
+    if route in ("/api/guide/delete", "/api/guide/restore"):
+        return report.archive(field("path"), field("sha"), field("name"), field("stamp"),
+                              restore=route.endswith("/restore"))
     if route == "/api/history":
         offset = data.get("offset", 0)
         if type(offset) is not int or not 0 <= offset <= 1_000_000:

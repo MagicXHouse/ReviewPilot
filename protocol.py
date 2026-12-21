@@ -55,8 +55,10 @@ SHAPES = [obj(id=ID, type=one(name), **fields,
 PAGE = obj(id=ID, title=text(100), question=text(350),
            kind=one("overview", "architecture", "guide", "risk", "detail"),
            blocks=many(dict(anyOf=SHAPES), 1, 8))
+FILE_REVIEW = obj(path=text(700), priority=one("high", "medium", "low"), reason=text(300))
 REPORT = obj(type=one("report"), title=text(160), lead=many(ID, 1, 10),
              claims=many(CLAIM, 1, 640), pages=many(PAGE, 1, 80),
+             **{"fileReviews?": many(FILE_REVIEW, 0, 5000)},
              gaps=many(obj(target=ID, reason=text(), next=text()), 0))
 SCHEMA = obj(schemaVersion=one("1.0"),
              snapshot=obj(head=SHA, base=nullable(SHA),
@@ -114,6 +116,8 @@ def indexed(items, label):
 def validate(data):
     shape(data, SCHEMA)
     report = data["report"]
+    paths = [item["path"] for item in report.get("fileReviews", [])]
+    require(len(paths) == len(set(paths)), "fileReviews 中有重复的文件路径。")
     blocks = [b for page in report["pages"] for b in page["blocks"]]
     sources = indexed(data["sources"], "sources")
     claims = indexed(report["claims"], "claims")

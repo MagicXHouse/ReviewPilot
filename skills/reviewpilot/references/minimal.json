@@ -12,6 +12,9 @@
   "report": {
     "type": "report",
     "title": "满额优惠包含门槛金额",
+    "fileReviews": [
+      {"path":"src/discount.ts","priority":"high","reason":"订单刚好 100 元时优惠发生变化，请对照活动规则确认门槛是否包含等号。"}
+    ],
     "lead": ["boundary"],
     "claims": [
       {

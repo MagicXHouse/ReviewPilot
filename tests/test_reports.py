@@ -1,4 +1,5 @@
 import copy
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import subprocess
@@ -113,6 +114,65 @@ class ReaderTests(unittest.TestCase):
         self.output.write_text('{"report":')
         with self.assertRaisesRegex(ReviewError, "JSON"):
             self.read()
+
+    def test_agent_ratings_require_valid_paths_and_unique_priorities(self):
+        self.doc["report"].pop("fileReviews", None)
+        self.write(self.doc)
+        self.assertNotIn("fileReviews", self.read()["report"])
+        rating = dict(path="src/discount.ts", priority="high", reason="核查门槛金额。")
+        for items in ([rating, rating], [dict(rating, priority="unknown")],
+                      [dict(rating, path="unchanged.ts")], [dict(rating, reason="")]):
+            self.doc["report"]["fileReviews"] = items
+            self.write(self.doc)
+            with self.subTest(items=items), self.assertRaises(ReviewError):
+                self.read()
+
+    def test_parallel_agents_report_independently(self):
+        def submit(priority):
+            file = report.new_path(self.repo, self.sha, "same-agent")
+            doc = copy.deepcopy(self.doc)
+            doc["report"]["fileReviews"] = [
+                dict(path="src/discount.ts", priority=priority, reason="比较金额边界")]
+            with file.open("x", encoding="utf-8") as stream:
+                json.dump(doc, stream)
+            return file.stem
+
+        priorities = ["high", "low"]
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            names = list(workers.map(submit, priorities))
+        listed = report.listing(self.repo, self.sha)["entries"]
+        self.assertEqual(sorted(names), [e["name"] for e in listed])
+        for name, priority in zip(names, priorities):
+            doc = report.load_report(self.repo, self.sha, name)
+            self.assertEqual(priority, doc["report"]["fileReviews"][0]["priority"])
+        with self.assertRaises(ReviewError):
+            report.new_path(self.repo, self.sha, "../elsewhere")
+
+    def test_delete_checks_revision_and_restore_never_overwrites(self):
+        self.write(self.doc)
+        params = dict(path=str(self.repo), sha=self.sha, name="main")
+        def entries():
+            return report.listing(self.repo, self.sha)["entries"]
+
+        params["stamp"] = entries()[0]["stamp"]
+        self.doc["report"]["title"] = "replaced by another writer"
+        self.write(self.doc)
+        with self.assertRaisesRegex(ReviewError, "刷新"):
+            app.handle("/api/guide/delete", params, "")
+        params["stamp"] = entries()[0]["stamp"]
+        with self.assertRaises(ReviewError):
+            app.handle("/api/guide/delete", dict(params, name="../main"), "")
+        ticket = app.handle("/api/guide/delete", params, "")["ticket"]
+        self.assertEqual(entries(), [])
+        params["stamp"] = ticket
+        app.handle("/api/guide/restore", params, "")
+        self.assertEqual(self.read()["report"]["title"], "replaced by another writer")
+        params["stamp"] = entries()[0]["stamp"]
+        params["stamp"] = app.handle("/api/guide/delete", params, "")["ticket"]
+        self.output.write_text("new copy")
+        with self.assertRaisesRegex(ReviewError, "同名"):
+            app.handle("/api/guide/restore", params, "")
+        self.assertEqual(self.output.read_text(), "new copy")
 
     def test_untrusted_locations_and_wrong_revisions(self):
         for name in ("..", "C:\\file", "a/b"):

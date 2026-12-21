@@ -200,10 +200,7 @@ async function selectCommit(sha, wide = false) {
     $("omissions").textContent = issues.join(" · ");
     $("expand").hidden = !wide && !data.partial;
     $("expand").textContent = wide ? "恢复精简范围" : "扩大范围至 65 万字符";
-    $("files").replaceChildren(...data.files.map((file, i) =>
-      new Option(file.path + (file.clipped ? "  [片段]" : ""), String(i))));
-    $("files").disabled = !data.files.length;
-    drawDiff(0);
+    changedFiles.load(data, isResize);
     if (isResize) tab(!$("analysis").hidden);
     else reader.open();
     updateRun();
@@ -215,14 +212,8 @@ async function selectCommit(sha, wide = false) {
     }
   }
 }
-function drawDiff(index) {
+function drawDiff(file) {
   $("diffTools").hidden = true;
-  const files = snapshot.files, file = files[index];
-  $("prev").disabled = !index;
-  $("next").disabled = index >= files.length - 1;
-  $("files").selectedIndex = index;
-  $("files").title = file?.path || "";
-  $("position").textContent = (file ? index + 1 : 0) + " / " + files.length;
   const lines = el("div", undefined, "lines");
   let before = 0, after = 0, inHunk = false;
   for (const line of (file?.patch || "无可预览的文本改动").trimEnd().split("\n")) {
@@ -245,9 +236,6 @@ function drawDiff(index) {
   $("code").replaceChildren(lines);
   $("code").scrollTo(0,0);
 }
-$("files").onchange = () => drawDiff($("files").selectedIndex);
-$("prev").onclick = () => drawDiff($("files").selectedIndex - 1);
-$("next").onclick = () => drawDiff($("files").selectedIndex + 1);
 $("copySha").onclick = () => copy(snapshot.sha);
 $("expand").onclick = () => selectCommit(snapshot.sha, !expanded);
 $("payload").onclick = () => {
@@ -285,7 +273,10 @@ function tab(ai) {
   $("diffTab").setAttribute("aria-pressed", String(!ai));
   $("diff").hidden = ai;
   $("analysis").hidden = !ai;
-  if (!ai) return;
+  if (!ai) {
+    changedFiles.show(true);
+    return;
+  }
   const editions = reports.get(snapshot.digest) || [];
   const showEditions = !!result?.text && editions.length > 1;
   $("modelName").hidden = showEditions;

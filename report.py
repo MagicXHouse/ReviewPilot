@@ -6,10 +6,11 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import subprocess
 
 from protocol import SCHEMA, require, validate
-from repository import (RAW_LIMIT, SECRET_PATH, ReviewError, git, git_process,
+from repository import (RAW_LIMIT, SECRET_PATH, ReviewError, changes, git, git_process,
                         repository, resolve)
 
 HOME = Path(__file__).resolve().parent
@@ -35,14 +36,59 @@ def location(root, head, name):
     return target
 
 
+def revision(file):
+    stat = file.stat()
+    return f"{stat.st_mtime_ns}-{stat.st_size}-{stat.st_ino}"
+
+
+def new_path(root, head, agent):
+    require(NAME.fullmatch(agent) and len(agent) <= 40,
+            "Agent 标识请使用 1 至 40 位英文字母、数字、短横线或下划线。")
+    path = location(root, head, f"{agent}-{secrets.token_hex(8)}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    require(not path.exists(), "报告名发生冲突，请重新生成。")
+    return path
+
+
+def archive(path, head, name, stamp, restore=False):
+    """Move only the selected version. Never remove the last copy of a report."""
+    root = repository(path)
+    target = location(root, head, name)
+    trash = target.parent / ".trash"
+    require(trash.resolve() == trash, "回收目录不能是链接。")
+    try:
+        if restore:
+            require(re.fullmatch(r"[0-9a-f]{32}", stamp), "恢复凭证无效。")
+            source = trash / f"{name}.{stamp}.json"
+            require(source.is_file() and source.resolve() == source, "找不到要恢复的报告。")
+            # Exclusive creation so a replacement written by another agent survives.
+            os.link(source, target)
+            source.unlink()
+            return {"restored": name}
+        require(target.is_file() and revision(target) == stamp, "报告已被修改，请刷新后重新确认。")
+        ticket = secrets.token_hex(16)
+        trash.mkdir(exist_ok=True)
+        dest = trash / f"{name}.{ticket}.json"
+        target.rename(dest)
+        if revision(dest) != stamp:
+            if not target.exists():
+                os.link(dest, target)
+                dest.unlink()
+            raise ReviewError("报告已更新，请刷新列表后再试。")
+        return {"ticket": ticket}
+    except FileExistsError:
+        raise ReviewError("已有同名报告，未覆盖新文件。") from None
+    except OSError:
+        raise ReviewError("报告移动失败，请检查目录权限或文件占用。") from None
+
+
 def listing(root, head):
     path = folder(root, head)
     entries = []
     try:
         for f in sorted(path.glob("*.json")):
             if NAME.fullmatch(f.stem) and not f.is_symlink() and f.is_file():
-                stat = f.stat()
-                entries.append(dict(name=f.stem, stamp=f"{stat.st_mtime_ns}-{stat.st_size}"))
+                entries.append(dict(name=f.stem, stamp=revision(f)))
     except OSError as exc:
         raise ReviewError("暂时无法读取报告目录。") from exc
     return dict(directory=str(path), entries=entries, skill=str(SKILL), cli=str(HOME / "report.py"))
@@ -136,6 +182,11 @@ def load_report(path, head, name):
     else:
         require(base and base != head and resolve(root, base) == base, "请指定有效的比较起点。")
         git(root, "merge-base", "--is-ancestor", base, head)
+    ratings = data["report"].get("fileReviews", [])
+    if ratings:
+        changed = {item["path"] for item in changes(root, head, base)}
+        for item in ratings:
+            require(item["path"] in changed, f"fileReviews 的 {item['path']} 不在报告比较范围内。")
     snippets = excerpts(root, data)
     return dict(snapshot=snap, report=data["report"], sources=data["sources"], snippets=snippets,
                 version=hashlib.sha256(raw).hexdigest())
@@ -145,7 +196,9 @@ def main():
     parser = argparse.ArgumentParser(description="ReviewPilot 报告校验器")
     parser.add_argument("--repo", help="目标仓库路径")
     parser.add_argument("--head", help="提交 SHA，至少 7 位")
-    parser.add_argument("--name", default="main", help="报告名，不带 .json")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--name", default="main", help="报告名，不带 .json")
+    group.add_argument("--new", metavar="AGENT", help="为并行任务生成独立报告路径，参数为 Agent 简称")
     parser.add_argument("--prepare", action="store_true", help="建立输出目录并打印目标路径")
     parser.add_argument("--schema", action="store_true", help="输出完整 JSON Schema")
     args = parser.parse_args()
@@ -157,13 +210,19 @@ def main():
     try:
         root = repository(args.repo)
         head = resolve(root, args.head)
+        if args.new is not None:
+            print(new_path(root, head, args.new))
+            return
         target = location(root, head, args.name)
         if args.prepare:
             target.parent.mkdir(parents=True, exist_ok=True)
             print(target)
         else:
             data = load_report(root, head, args.name)
-            print(f"OK · {len(data['report']['pages'])} 个章节 · {len(data['sources'])} 处 Git 引用")
+            count = len(data["report"].get("fileReviews", []))
+            total = len(changes(root, head, data["snapshot"]["base"]))
+            print(f"OK · {len(data['report']['pages'])} 个章节 · {len(data['sources'])} 处 Git 引用"
+                  f" · 文件评级 {count}/{total}")
     except (OSError, ReviewError) as exc:
         parser.error(str(exc))
 

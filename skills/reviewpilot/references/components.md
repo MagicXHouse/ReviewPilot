@@ -3,6 +3,7 @@
 以 [最小报告](minimal.json) 的字段为准。命令 `python report.py --schema` 输出可机读的 JSON Schema。校验器还会检查图和引用关系并从 Git 核实行号。所有 ID 用字母、数字、下划线、短横线，最多 64 字符。章节、块和结论不得共用 ID。
 
 - `snapshot` 指定完整小写 SHA。commit 模式的 base 是第一父提交，初始提交为 null。range 模式允许指定更早的祖先，适合 PR。不要擅自扩大比较范围。
+- `report.fileReviews` 是逐文件的人工检视建议。每项含 `path`（比较范围内的仓库相对路径，重命名取新路径，删除取旧路径）、`priority`（`high`、`medium` 或 `low`）和 `reason`（1 至 300 字的具体理由）。每份报告最多 5000 项，路径唯一。新报告应覆盖所有能评估的文件，旧报告可省略这个数组。未列出的文件显示为「未评」。行数与变更类型由 Git 提供。
 - `sources` 的 path 使用 Git 仓库相对路径和正斜杠。lines 为含首尾的正整数数组，每处最多 150 行。side 为 base 或 head。kind 默认为 source，测试必须标 test，另可用 doc、config。不要复制源码。引用未修改的调用者也可以。
 - `claims` 每条只说明一件可独立核对的事。fact 直接可读，inference 有前提的推断，derivation 是按明确输入推演的结果。三者都要有 refs。跨版本判断给两侧证据。open 可以没有引用，但必须在 gaps 里补一条 `{"target":"该结论ID","reason":"缺什么","next":"具体如何验证"}`。其他 gap 可指向 root、页面或块。
 - `lead` 是首页摘要的结论 ID 列表。`pages` 的顺序就是阅读顺序。kind 可以是 overview、architecture、guide、risk、detail。每章 1 至 8 个块。避免把每个章节都套进相同模板。

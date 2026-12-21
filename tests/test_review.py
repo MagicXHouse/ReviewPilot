@@ -49,10 +49,34 @@ class GitTests(unittest.TestCase):
         self.assertEqual(data["title"], "初始提交")
         self.assertEqual(data["total"], 3)
         self.assertEqual(data["skipped"], dict(sensitive=1, binary=1, large=0))
+        stats = {f["path"]: f for f in data["changes"]}
+        self.assertIsNone(stats["代码/data.bin"]["added"])
+        self.assertEqual(stats["代码/.env.local"]["skipped"], "sensitive")
+        self.assertEqual(stats["代码/main file.ts"]["status"], "A")
         self.assertIn("const old", data["content"])
         for value in ("NOT_FOR_MODEL", "UNCOMMITTED", "UNTRACKED", self.path):
             self.assertNotIn(value, data["content"])
         self.assertEqual(repo.history(str(source))["commits"][0]["sha"], sha)
+
+    def test_per_file_stats_and_rename(self):
+        (self.root / "before.txt").write_text("move me\n")
+        (self.root / "gone.txt").write_text("gone\nbye\n")
+        (self.root / "edit.txt").write_text("one\ntwo\n")
+        self.commit("initial")
+        (self.root / "before.txt").rename(self.root / "新 name.txt")
+        (self.root / "gone.txt").unlink()
+        (self.root / "added.txt").write_text("new\n")
+        (self.root / "edit.txt").write_text("one\nthree\nfour\n")
+        data = repo.preview(self.path, self.commit("mixed"))
+        rows = {f["path"]: (f["status"], f["added"], f["deleted"], f["previous"])
+                for f in data["changes"]}
+        self.assertEqual(rows, {
+            "added.txt": ("A", 1, 0, None), "gone.txt": ("D", 0, 2, None),
+            "edit.txt": ("M", 2, 1, None), "新 name.txt": ("R", 0, 0, "before.txt")})
+        self.assertEqual((data["added"], data["deleted"]), (3, 3))
+        patches = {f["path"]: f["patch"] for f in data["files"]}
+        self.assertIn("rename from before.txt", patches["新 name.txt"])
+        self.assertIn("+three", patches["edit.txt"])
 
     def test_merge_uses_first_parent_and_history_paging(self):
         (self.root / "base").write_text("base")
@@ -76,6 +100,20 @@ class GitTests(unittest.TestCase):
             self.assertTrue(first["more"])
             self.assertFalse(second["more"])
             self.assertEqual(first["commits"] + second["commits"], log["commits"])
+
+    def test_inventory_includes_files_outside_patch_budget(self):
+        (self.root / ".env").write_text("NOT_FOR_MODEL\n")
+        self.commit("setup")
+        (self.root / ".env").rename(self.root / "config.txt")
+        for number in range(151):
+            (self.root / f"part-{number:03}.txt").write_text(f"value {number}\n")
+        data = repo.preview(self.path, self.commit("over preview limit"))
+        self.assertEqual(len(data["changes"]), 152)
+        self.assertEqual(len(data["files"]), 150)
+        self.assertEqual(data["changes"][-1]["skipped"], "large")
+        self.assertEqual(data["changes"][-1]["added"], 1)
+        self.assertEqual(data["changes"][0]["skipped"], "sensitive")
+        self.assertNotIn("NOT_FOR_MODEL", data["content"])
 
     def test_truncation_and_exact_preview(self):
         (self.root / "a.py").write_text("line\n" * 400)

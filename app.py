@@ -1,0 +1,138 @@
+"""ReviewPilot local web server. Run with Python 3.10+ and Git."""
+import argparse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import subprocess
+import sys
+import webbrowser
+
+import deepseek
+from repository import ReviewError, history, preview
+
+WEB = Path(__file__).resolve().parent / "web"
+ASSETS = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
+          "/style.css": ("style.css", "text/css")}
+
+
+def pick_folder():
+    # Run Tk's event loop on the main thread of its own short-lived process.
+    try:
+        return subprocess.check_output(
+            [sys.executable, "-X", "utf8", str(Path(__file__).resolve()), "--pick"],
+            stderr=subprocess.DEVNULL, timeout=300, text=True, encoding="utf-8",
+        ).strip()
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ReviewError("无法打开文件夹选择器，请直接粘贴项目路径。") from exc
+
+
+def handle(route, data, initial):
+    def field(name):
+        value = data.get(name, "")
+        if not isinstance(value, str) or "\0" in value:
+            raise ReviewError("请求参数错误。")
+        return value
+
+    if route == "/api/config":
+        return dict(repo=initial, hasKey=deepseek.has_key(), prompt=deepseek.PROMPT,
+                    model=deepseek.DEFAULT_MODEL)
+    if route == "/api/pick":
+        return {"path": pick_folder()}
+    if route == "/api/models":
+        return deepseek.models(field("key"))
+    if route == "/api/history":
+        offset = data.get("offset", 0)
+        if type(offset) is not int or not 0 <= offset <= 1_000_000:
+            raise ReviewError("提交页码无效。")
+        return history(field("path"), offset, field("tip"))
+    if route in ("/api/preview", "/api/explain"):
+        snapshot = preview(field("path"), field("sha"), data.get("expanded") is True)
+        if route == "/api/preview":
+            return snapshot
+        if snapshot["digest"] != field("digest"):
+            raise ReviewError("发送内容已变化，请重新选择提交并检查差异。")
+        return deepseek.explain(field("key"), field("model"), snapshot)
+    raise ReviewError("接口不存在。")
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass  # Do not print paths, request bodies or credentials.
+
+    def reply(self, status, value, mime="application/json"):
+        if not isinstance(value, bytes):
+            value = json.dumps(value, ensure_ascii=False).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", mime + "; charset=utf-8")
+        self.send_header("Content-Length", str(len(value)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy",
+                         "default-src 'self'; object-src 'none'; base-uri 'none'; "
+                         "frame-ancestors 'none'; form-action 'none'")
+        self.end_headers()
+        self.wfile.write(value)
+
+    def allowed(self):
+        host = f"127.0.0.1:{self.server.server_port}"
+        return (self.headers.get("Host") == host
+                and self.headers.get("Origin", "http://" + host) == "http://" + host)
+
+    def do_GET(self):
+        if not self.allowed() or self.path not in ASSETS:
+            return self.reply(404, {})
+        filename, mime = ASSETS[self.path]
+        self.reply(200, (WEB / filename).read_bytes(), mime)
+
+    def do_POST(self):
+        if (not self.allowed() or self.headers.get("X-ReviewPilot") != "local"
+                or self.headers.get_content_type() != "application/json"):
+            return self.reply(403, {"error": "仅允许本机页面访问。"})
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 0 < size <= 32768:
+                raise ValueError
+            data = json.loads(self.rfile.read(size))
+            if not isinstance(data, dict):
+                raise ValueError
+            result = handle(self.path, data, self.server.initial)
+        except ReviewError as exc:
+            return self.reply(400, {"error": str(exc)})
+        except (ValueError, UnicodeError):
+            return self.reply(400, {"error": "请求内容无效。"})
+        except Exception:
+            return self.reply(500, {"error": "操作失败，请检查本地仓库或稍后重试。"})
+        self.reply(200, result)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="ReviewPilot")
+    parser.add_argument("--repo", help="启动时打开的 Git 项目路径")
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--pick", action="store_true", help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if args.pick:
+        import tkinter as tk
+        from tkinter import filedialog
+        window = tk.Tk()
+        window.withdraw()
+        window.attributes("-topmost", True)
+        print(filedialog.askdirectory(parent=window, mustexist=True, title="选择本地 Git 仓库"))
+        window.destroy()
+        return
+    with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
+        server.initial = str(Path(args.repo).resolve()) if args.repo else ""
+        url = f"http://127.0.0.1:{server.server_port}/"
+        print(f"ReviewPilot  {url}  (Ctrl+C to stop)", flush=True)
+        if not args.no_browser:
+            webbrowser.open(url)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+
+
+if __name__ == "__main__":
+    main()

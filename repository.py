@@ -1,0 +1,157 @@
+"""Read committed Git objects without touching the index or the working tree."""
+import hashlib
+import os
+from pathlib import Path
+import re
+import subprocess
+import threading
+
+PAGE = 50
+PATCH_LIMIT = 120_000
+EXPANDED_LIMIT = 650_000
+RAW_LIMIT = 16_000_000
+SECRET_PATH = re.compile(
+    r"(^|/)(\.env(?:\..*)?|\.npmrc|\.netrc|\.pypirc|id_(?:rsa|ed25519|ecdsa|dsa)"
+    r"|credentials?(?:\..*)?|secrets?(?:\..*)?|[^/]*\.(?:pem|p12|pfx|key|jks))$", re.I,
+)
+
+
+class ReviewError(Exception):
+    """A message safe to show in the local UI."""
+
+
+def git(folder, *args):
+    command = [
+        "git", "--no-pager", "--literal-pathspecs", "-c", "core.quotepath=false",
+        "-c", "core.fsmonitor=false", "-C", str(folder), *args,
+    ]
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("DEEPSEEK_API_KEY", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")}
+    env.update(GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0", GIT_NO_LAZY_FETCH="1")
+    try:
+        with subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
+            timer = threading.Timer(25, process.kill)
+            timer.start()
+            try:
+                raw = process.stdout.read(RAW_LIMIT + 1)
+                if len(raw) > RAW_LIMIT:
+                    process.kill()
+                    raise ReviewError("提交差异超过 16 MB，请先选一个较小的提交。")
+                if process.wait():
+                    raise ReviewError("Git 读取失败，请确认仓库可读、提交存在且历史完整。")
+            finally:
+                timer.cancel()
+    except OSError as exc:
+        raise ReviewError("无法运行 Git，请检查安装和仓库路径。") from exc
+    return raw.decode("utf-8", "replace")
+
+
+def repository(path):
+    folder = Path(path.strip().strip('"')).expanduser()
+    if not folder.is_absolute() or not folder.is_dir():
+        raise ReviewError("请填写本机已有的 Git 项目目录的绝对路径。")
+    try:
+        root = git(folder, "rev-parse", "--show-toplevel").rstrip("\r\n")
+    except ReviewError as exc:
+        raise ReviewError("没有找到可读的 Git 仓库，请检查目录和访问权限。") from exc
+    return Path(root)
+
+
+def resolve(root, ref):
+    if not re.fullmatch(r"[a-fA-F0-9]{7,64}", ref):
+        raise ReviewError("请输入至少 7 位的提交哈希。")
+    try:
+        sha = git(root, "rev-parse", "--verify", "--end-of-options", ref + "^{commit}").strip()
+    except ReviewError as exc:
+        raise ReviewError("找不到唯一对应的提交，请检查哈希或补全更多位。") from exc
+    if not sha.startswith(ref.lower()):
+        raise ReviewError("请输入提交本身的哈希。")
+    return sha
+
+
+def history(path, offset=0, tip=""):
+    root = repository(path)
+    try:
+        branch = git(root, "rev-parse", "--abbrev-ref", "HEAD").strip()
+    except ReviewError as exc:
+        raise ReviewError("当前分支还没有可读的提交。") from exc
+    start = resolve(root, tip) if tip else "HEAD"
+    log = git(root, "log", "-z", "--format=%H%x00%an%x00%as%x00%s", "--no-show-signature",
+              f"--skip={offset}", f"-n{PAGE + 1}", start, "--").split("\0")
+    commits = [dict(zip(("sha", "author", "date", "title"), log[i:i+4]))
+               for i in range(0, len(log) - 1, 4)]
+    return dict(path=str(root), name=root.name, branch=branch,
+                commits=commits[:PAGE], more=len(commits) > PAGE)
+
+
+def patch_parts(root, sha, parents, expanded):
+    # For merges, show the net change relative to the first parent.
+    if parents:
+        base, revisions = ["diff"], [parents[0], sha]
+    else:
+        base, revisions = ["diff-tree", "--root", "--no-commit-id", "-r"], [sha]
+    base += ["--no-renames", "--no-ext-diff", "--no-textconv", "--no-color",
+             "--ignore-submodules=none"]
+    stats = git(root, *base, "--numstat", "-z", *revisions, "--")
+    paths, skipped = [], {"sensitive": 0, "binary": 0, "large": 0}
+    added = deleted = path_size = 0
+    for row in stats.split("\0"):
+        if not row:
+            continue
+        plus, minus, name = row.split("\t", 2)
+        if plus.isdigit():
+            added += int(plus)
+            deleted += int(minus)
+        if SECRET_PATH.search(name):
+            skipped["sensitive"] += 1
+        elif plus == "-":
+            skipped["binary"] += 1
+        elif len(paths) >= 150 or path_size + len(name) > 18000:
+            skipped["large"] += 1
+        else:
+            paths.append(name)
+            path_size += len(name)
+    files = []
+    if paths:
+        raw = git(root, *base, "--patch", "--unified=3", "--src-prefix=a/", "--dst-prefix=b/",
+                  *revisions, "--", *paths)
+        blocks = re.split(r"(?m)(?=^diff --git )", raw)[1:]
+        if len(blocks) != len(paths):
+            raise ReviewError("无法可靠匹配差异与文件，请选择其他提交。")
+        # Give short files their full diff and share the remaining space among large ones.
+        budget, limits = EXPANDED_LIMIT if expanded else PATCH_LIMIT, {}
+        for i, index in enumerate(sorted(range(len(blocks)), key=lambda k: len(blocks[k]))):
+            limits[index] = min(len(blocks[index]), budget // (len(blocks) - i))
+            budget -= limits[index]
+        for i, (name, block) in enumerate(zip(paths, blocks)):
+            clipped = limits[i] < len(block)
+            text = block[:limits[i]]
+            if clipped and "\n" in text:
+                text = text.rsplit("\n", 1)[0] + "\n"
+            files.append(dict(path=name, patch=text, clipped=clipped))
+    return dict(files=files, added=added, deleted=deleted, skipped=skipped,
+                total=len(paths) + sum(skipped.values()))
+
+
+def preview(path, ref, expanded=False):
+    root = repository(path)
+    sha = resolve(root, ref)
+    meta = git(root, "show", "-s", "--no-show-signature", "--format=%P%x00%an%x00%as%x00%B",
+               sha, "--").split("\0", 3)
+    parents, author, date, message = meta
+    parents = parents.split()
+    info = patch_parts(root, sha, parents, expanded)
+    message = message.strip()
+    if len(message) > 3000:
+        message = message[:3000] + "\n[提交说明已截断]"
+    banner = "相对第一父提交" if parents else "初始提交，相对空目录"
+    missing = info["total"] - len(info["files"])
+    partial = sum(f["clipped"] for f in info["files"])
+    content = (f"提交 {sha}（{banner}）\n{message}\n\n"
+               f"共 {info['total']} 个文件，省略 {missing} 个，截断 {partial} 个。\n"
+               + "\n".join(f["patch"] + ("[该文件后续差异已省略]\n" if f["clipped"] else "")
+                           for f in info["files"]))
+    return dict(**info, sha=sha, parents=parents, author=author, date=date,
+                title=message.split("\n", 1)[0] or "无提交说明", content=content,
+                digest=hashlib.sha256(content.encode()).hexdigest(), partial=partial)

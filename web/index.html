@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>ReviewPilot · 提交导读</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <svg class="mark" viewBox="0 0 36 36" aria-hidden="true">
+        <rect width="36" height="36" rx="10" fill="#355bec"/>
+        <path d="M6 20 28 7 21 29 16 21 6 20Z" fill="#fff"/>
+        <path d="m16 21 12-14-8 16-4-2Z" fill="#abc5ff"/>
+      </svg>
+      ReviewPilot
+    </div>
+    <span class="header-title">提交导读</span>
+    <button id="settings" class="settings"><i class="dot"></i>DeepSeek<span id="connection">未配置</span><i data-icon="settings"></i></button>
+  </header>
+  <div class="workspace">
+    <aside>
+      <section class="repo">
+        <h2><label for="path">本地仓库</label><button id="browse" class="link"><i data-icon="folder"></i>选择目录</button></h2>
+        <form id="open" class="field">
+          <input id="path" spellcheck="false" autocomplete="off" placeholder="粘贴 Git 项目路径" required>
+          <button class="icon" type="submit" title="读取仓库" aria-label="读取仓库"><i data-icon="arrow"></i></button>
+        </form>
+        <p id="repoError" class="error" role="alert" hidden></p>
+      </section>
+      <section class="history">
+        <h2>提交记录<button class="icon" id="refresh" aria-label="刷新记录" title="刷新记录" disabled><i data-icon="refresh"></i></button></h2>
+        <form id="find" class="field">
+          <i data-icon="search"></i>
+          <input id="query" type="search" autocomplete="off" spellcheck="false" placeholder="搜索标题，或输入 SHA 后回车" aria-label="搜索提交" disabled>
+        </form>
+        <div class="scroll-list">
+          <div id="commits"></div>
+          <p id="listHint" class="hint">选择仓库后显示提交记录</p>
+          <button class="link" id="more" hidden>加载更早的提交</button>
+        </div>
+      </section>
+    </aside>
+    <main>
+      <section id="empty" class="empty">
+        <div class="empty-mark"><i data-icon="branch"></i></div>
+        <h1>从一次提交开始</h1>
+        <p>打开本地 Git 仓库，选中一个 Commit。<br>你可以先查看改动，再让 DeepSeek 解释关键逻辑。</p>
+        <button class="primary" id="start"><i data-icon="folder"></i>选择项目目录</button>
+        <small>浏览提交时，代码保留在本机。</small>
+      </section>
+      <section id="review" hidden>
+        <div id="intro">
+          <div class="crumbs"><i data-icon="folder"></i><b id="repoName"></b><span>/</span><i data-icon="branch"></i><span id="branch"></span><span>/</span>
+            <button class="sha" id="copySha" title="复制完整 SHA"><span id="sha"></span><i data-icon="copy"></i></button>
+          </div>
+          <h1 id="title"></h1>
+          <div class="metadata">
+            <i data-icon="person"></i><span id="author"></span><span class="sep">·</span><span id="date"></span>
+            <span class="rule"></span><span id="total"></span><b id="plus"></b><b id="minus"></b><span id="base"></span>
+          </div>
+        </div>
+        <div class="actions">
+          <nav aria-label="查看内容">
+            <button id="diffTab" aria-pressed="true"><i data-icon="diff"></i>提交差异</button>
+            <button id="aiTab" aria-pressed="false"><i data-icon="spark"></i>AI 解读</button>
+          </nav>
+          <button class="primary" id="explain"><i data-icon="spark"></i><span id="runLabel">开始解读</span></button>
+        </div>
+        <div class="scope">
+          <div class="scope-text"><i data-icon="shield"></i><span id="scopeLabel"></span><button id="payload" class="link">查看发送内容</button></div>
+          <button class="link" id="expand" hidden></button>
+          <p id="omissions" hidden></p>
+        </div>
+        <section class="panel" id="diff">
+          <div class="filebar">
+            <i data-icon="file"></i>
+            <select id="files" aria-label="选择变更文件"></select>
+            <span id="position"></span>
+            <button class="icon" id="prev" title="上个文件" aria-label="上个文件"><i data-icon="up"></i></button>
+            <button class="icon" id="next" title="下个文件" aria-label="下个文件"><i data-icon="down"></i></button>
+          </div>
+          <div id="code" tabindex="0" aria-label="Git 差异"></div>
+        </section>
+        <section class="panel" id="analysis" hidden>
+          <div class="filebar"><i data-icon="spark"></i><b id="modelName"></b><span id="usage"></span>
+            <button class="link" id="copyResult" hidden><i data-icon="copy"></i>复制导读</button>
+          </div>
+          <article id="answer" aria-live="polite"></article>
+        </section>
+      </section>
+    </main>
+  </div>
+  <dialog id="prefs" aria-labelledby="prefsTitle">
+    <h2 id="prefsTitle">DeepSeek 设置<button class="icon" data-close aria-label="关闭"><i data-icon="close"></i></button></h2>
+    <p id="keyNote"></p>
+    <label for="key">API Key <a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noreferrer">获取密钥 ↗</a></label>
+    <input id="key" type="password" spellcheck="false" autocomplete="off" placeholder="sk-…">
+    <label for="model">模型</label>
+    <select id="model"></select>
+    <p id="testNote" role="status">测试连接只获取模型列表，不会发送代码。</p>
+    <div class="buttons"><button class="secondary" id="test">测试连接</button><button id="save" class="primary">应用设置</button></div>
+  </dialog>
+  <dialog id="send" aria-labelledby="sendTitle">
+    <h2 id="sendTitle">发送内容预览<button class="icon" data-close aria-label="关闭"><i data-icon="close"></i></button></h2>
+    <p>点击「开始解读」后，下方两段文字会发往 api.deepseek.com，按账户用量计费。请先检查代码与提交说明里是否包含敏感信息。</p>
+    <details><summary>系统提示词</summary><pre id="prompt"></pre></details>
+    <h3 id="size"></h3>
+    <pre id="material"></pre>
+  </dialog>
+  <div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>

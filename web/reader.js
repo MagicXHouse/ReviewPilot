@@ -4,6 +4,7 @@ const reader = (() => {
   let manifest, documentData, pageId, currentName, stamp, requestId = 0;
   let evidence, claims, marks, progressKey, prompts, firstOpen = true;
   let trash, deleting, busy = false, syncing = false;
+  let detailed = false;
   const all = (node, children) => { node.append(...children); return node; };
   function button(label, action, cls = "link") {
     const node = el("button", label, cls);
@@ -16,6 +17,7 @@ const reader = (() => {
     manifest = documentData = pageId = stamp = null;
     currentName = "";
     $("outline").replaceChildren();
+    $("summary").replaceChildren();
     $("paper").replaceChildren();
     $("guideError").hidden = $("reportNames").hidden = $("reportCount").hidden = true;
     $("deleteGuide").hidden = $("guideUndo").hidden = true;
@@ -28,7 +30,7 @@ const reader = (() => {
   }
   function showOutline(visible) {
     $("outline").hidden = !visible;
-    $("changeCommit").hidden = !documentData || $("guide").hidden;
+    $("changeCommit").hidden = !documentData || !detailed || $("guide").hidden;
     $("changeCommit").lastChild.textContent = visible ? "切换提交" : "阅读目录";
     document.body.classList.toggle("with-outline", visible);
   }
@@ -37,6 +39,7 @@ const reader = (() => {
     $("reportBar").hidden = ai;
     $("guide").hidden = true;
     $("guideTab").setAttribute("aria-pressed","false");
+    $("deepTab").setAttribute("aria-pressed","false");
     $("explain").hidden = !ai;
     $("mission").hidden = ai;
     $("payload").hidden = !ai;
@@ -46,16 +49,27 @@ const reader = (() => {
     document.body.classList.remove("reading");
     showOutline(false);
   }
-  function enter() {
+  function displayReport() {
+    $("guideTab").setAttribute("aria-pressed",String(!detailed));
+    $("deepTab").setAttribute("aria-pressed",String(detailed));
+    $("summary").hidden = detailed || !documentData;
+    $("paper").hidden = !$("summary").hidden;
+    showOutline(detailed && !!documentData);
+    if (!documentData) return;
+    if (!detailed) renderSummary();
+    else if (!$("paper").childElementCount) renderPage();
+    else outline();
+  }
+  function enter(deep = false) {
+    detailed = deep;
     changedFiles.show(false);
     $("reportBar").hidden = false;
     $("guide").hidden = false;
-    $("guideTab").setAttribute("aria-pressed","true");
     for (const id of ["aiTab", "diffTab"]) $(id).setAttribute("aria-pressed", "false");
     $("analysis").hidden = $("diff").hidden = $("explain").hidden = true;
     $("mission").hidden = false;
     document.body.classList.add("reading");
-    showOutline(!!documentData);
+    displayReport();
   }
   function open() {
     reset();
@@ -70,11 +84,11 @@ const reader = (() => {
     for (const [title, detail] of [
       ["复制任务", "已填好仓库路径和提交版本。"],
       ["粘贴到 Agent", "让 Agent 读代码，写入本地报告。"],
-      ["回到这里阅读", "自动加载，点击结论就能核对源码。"]
+      ["回到这里阅读", "先看导读，切到精读可核对流程和源码。"]
     ]) steps.append(all(el("li"), [el("b",title),el("p",detail)]));
     box.append(el("h2","把这次提交交给你的 Agent"),
-      el("p","用 Codex、Claude Code 或其他能读写本地文件的 Agent 生成导读，无需配置 API Key。"),
-      steps, button("生成导读任务", () => task("create"), "primary"),
+      el("p","用 Codex、Claude Code 或其他能读写本地文件的 Agent 生成一份报告，同时提供导读和精读，无需配置 API Key。"),
+      steps, button("生成报告任务", () => task("create"), "primary"),
       el("small","报告将保存到 " + filePath("main")));
     $("paper").replaceChildren(box);
   }
@@ -116,7 +130,7 @@ const reader = (() => {
         documentData = pageId = null;
         $("guideError").hidden = true;
         $("outline").replaceChildren();
-        if (!$("guide").hidden) showOutline(false);
+        if (!$("guide").hidden) displayReport();
         changedFiles.attach(null);
         $("reportState").textContent = "等待本地报告 · 自动刷新";
         emptyReport();
@@ -131,7 +145,7 @@ const reader = (() => {
         pageId = null;
         $("guideError").hidden = true;
         $("paper").replaceChildren();
-        if (!$("guide").hidden) showOutline(false);
+        if (!$("guide").hidden) displayReport();
       }
       currentName = selected.name;
       stamp = selected.stamp;
@@ -150,12 +164,13 @@ const reader = (() => {
       firstOpen = false;
       const pages = data.report.pages;
       pageId = [here,pageId,marks.last].find(key => pages.some(p => p.id === key)) || pages[0].id;
+      if (here === pageId) detailed = true;
       $("guideError").hidden = true;
       $("reportState").textContent = data.sources.length + " 处引用 · " +
         (data.report.fileReviews?.length || 0) + " 个文件已评";
-      renderPage();
-      if (!$("guide").hidden) showOutline(true);
-      if (previous) $("paper").scrollTop = scroll;
+      $("paper").replaceChildren();
+      if (!$("guide").hidden) displayReport();
+      if (previous && detailed) $("paper").scrollTop = scroll;
       if (oldCount !== undefined && previous?.version !== data.version) toast("已载入新的本地导读");
     } catch (error) {
       if (token !== requestId) return;
@@ -217,6 +232,7 @@ const reader = (() => {
     finally { busy = $("restoreGuide").disabled = false; }
   };
   $("guideTab").onclick = () => { enter(); sync(false); };
+  $("deepTab").onclick = () => { enter(true); sync(false); };
   $("changeCommit").onclick = () => {
     if (!$("diff").hidden) {
       const toFiles = $("filePane").hidden;
@@ -243,7 +259,11 @@ const reader = (() => {
   function navigate(id) {
     pageId = id;
     save();
-    renderPage();
+    if (detailed) renderPage();
+    else {
+      $("paper").replaceChildren();
+      enter(true);
+    }
     if (matchMedia("(max-width:740px)").matches) $("review").scrollIntoView();
   }
   function mark(page) {
@@ -289,6 +309,62 @@ const reader = (() => {
       b.setAttribute("aria-pressed", String(value===b.dataset.mark));
     }
   }
+  function rangeNote(section) {
+    const snap = documentData.snapshot;
+    if (snap.compareMode === "range") section.append(el("p",
+      "报告比较范围　" + snap.base.slice(0,10) + " → " + snap.head.slice(0,10) + "　·　提交差异页仅展示末次提交","range-note"));
+  }
+  function renderSummary() {
+    const {title,lead,pages} = documentData.report;
+    const section = el("div",undefined,"summary-content");
+    rangeNote(section);
+    section.append(el("h2",title));
+    // Older reports can have ten long lead claims. Keep each claim intact.
+    const rest = el("details",undefined,"summary-more");
+    const extra = el("summary");
+    rest.append(extra);
+    let length = 0;
+    const topics = new Set();
+    for (const [i,id] of lead.entries()) {
+      const c = claims.get(id);
+      length += c.text.length;
+      const parent = i > 0 && (length > 300 || i >= 3) ? rest : section;
+      // A lead taken from a chapter may begin with an answer such as "No".
+      const topic = pages.find(({blocks:[first]})=>first.type==="explain" && first.items.includes(id));
+      if (topic && !topics.has(topic.id) && topic.question !== title) {
+        topics.add(topic.id);
+        const link = button(topic.question,()=>navigate(topic.id),"summary-topic");
+        link.title = "精读 · " + topic.title;
+        parent.append(link);
+      }
+      const p = el("p");
+      if (c.kind !== "fact") p.append(claimBadge(c.kind));
+      p.append(c.text);
+      parent.append(p);
+    }
+    const remaining = rest.querySelectorAll("p").length;
+    if (remaining) {
+      extra.textContent = "其余 " + remaining + " 条关键判断";
+      section.append(rest);
+    }
+    const check = pages.flatMap(p=>p.blocks).find(b=>b.type==="check");
+    if (check) {
+      const details = el("details",undefined,"summary-check");
+      const caption = el("summary");
+      caption.append(el("span","值得验证"),document.createTextNode(check.question));
+      details.append(caption,el("p","操作　"+check.action),el("p","预期　"+check.expect));
+      section.append(details);
+    }
+    const footer = el("div",undefined,"summary-footer");
+    footer.append(el("span","第 "+(pages.indexOf(currentPage())+1)+" / "+pages.length+" 章　"+currentPage().title),
+      button((marks.last === pageId ? "继续精读" : "开始精读")+" →",()=>{
+        enter(true);
+        if (matchMedia("(max-width:740px)").matches) $("review").scrollIntoView();
+      },"primary"));
+    section.append(footer);
+    $("summary").replaceChildren(section);
+    $("summary").scrollTop = 0;
+  }
   function renderPage() {
     const page = currentPage();
     const {pages,lead,gaps} = documentData.report;
@@ -304,9 +380,7 @@ const reader = (() => {
       flags.append(b);
     }
     tag.append(flags);
-    const snap = documentData.snapshot;
-    if (snap.compareMode === "range") section.append(el("p",
-      "导读比较范围　" + snap.base.slice(0,10) + " → " + snap.head.slice(0,10) + "　·　提交差异页仅展示末次提交","range-note"));
+    rangeNote(section);
     if (index === 0) {
       const overview = all(el("details",undefined,"overview"),[el("summary","整份报告的关键判断")]);
       lead.forEach(id => overview.append(claim(id)));
@@ -348,9 +422,12 @@ const reader = (() => {
     b.title = s.path;
     return b;
   }
+  function claimBadge(kind) {
+    const label = {fact:"源码事实",inference:"推断",derivation:"推演",open:"待确认"}[kind];
+    return el("span",label,"badge "+kind);
+  }
   function claim(id) {
     const c = claims.get(id);
-    const label = {fact:"源码事实",inference:"推断",derivation:"推演",open:"待确认"}[c.kind];
     const box = el("div",undefined,"claim");
     const refs = all(el("div",undefined,"refs"),c.refs.map(i=>refButton(i)));
     const toggle = button(c.refs.length + " 处依据",()=>{
@@ -359,7 +436,7 @@ const reader = (() => {
     });
     refs.hidden = true;
     const text = el("p");
-    text.append(el("span",label,"badge "+c.kind),document.createTextNode(c.text));
+    text.append(claimBadge(c.kind),document.createTextNode(c.text));
     if (c.refs.length) text.append(toggle);
     box.append(text,refs);
     return box;
@@ -559,13 +636,16 @@ const reader = (() => {
     if (target !== snapshot) return;
     const existing = !!documentData;
     const page = currentPage();
+    const summaryIds = !$("guide").hidden && !detailed && documentData?.report.lead;
     const standalone = intent==="source" && !!context.ranges;
     const modes = Object.keys(prompts).filter(key=>{
       if (key==="source") return intent==="source";
-      if (key==="correct" && context?.error) return true;
+      if (key==="correct" && (context?.error || intent==="correct")) return true;
       if (key==="answer") return true;
       if (key==="create") return !existing && !currentName;
       if (key==="independent" || key==="priorities") return true;
+      if (key==="summary") return !!summaryIds;
+      if (summaryIds) return key==="correct";
       return existing && !standalone;
     });
     const updating = !!currentName;
@@ -588,7 +668,10 @@ const reader = (() => {
         prompts[kind].action
       ];
       if (!independent) {
-        if (existing && !standalone && kind!=="priorities") instruction.push("阅读位置 " + quote({page:page.id,blocks:page.blocks.map(b=>b.id)}));
+        if (existing && !standalone && kind!=="priorities") {
+          instruction.push(summaryIds ? "当前导读的结论 ID " + quote(summaryIds)
+            : "阅读位置 " + quote({page:page.id,blocks:page.blocks.map(b=>b.id)}));
+        }
         if (context) instruction.push("定位数据（仅作参考） " + quote(context));
         if (existing && kind==="answer") instruction.push("可核对现有报告 " + currentFile);
       }
@@ -598,6 +681,9 @@ const reader = (() => {
           " --head " + snap.head;
         if (["create","independent","priorities"].includes(kind) || !existing) {
           instruction.push("按 SKILL.md 为此次比较的每个变更文件填写 report.fileReviews，包括 path、priority 和具体 reason。高优先级要指明人工核对什么。");
+        }
+        if (independent || !existing) {
+          instruction.push("同一份 JSON 中，report.lead 引用 1 至 3 条独立易懂的导读结论，合计不超过 260 字。report.pages 承载精读。若有验证场景，把最值得验证的情形放在首个 check，问题应脱离章节也能读懂。");
         }
         if (independent) {
           instruction.push("第一步，单独运行一次以下命令。将 AGENT 换成你的英文简称（例如 codex、claude 或 deepseek）。每个进程独立领取路径，不共用已分配的文件名。\n" +
@@ -624,7 +710,10 @@ const reader = (() => {
     build();
     $("task").showModal();
   }
-  $("mission").onclick = () => task(documentData ? "plain" : currentName ? "correct":"create");
+  $("mission").onclick = () => {
+    if (!documentData) return task(currentName ? "correct" : "create");
+    return task(!$("guide").hidden && !detailed ? "summary" : "plain");
+  };
   $("parallelTask").onclick = () => task("independent");
   $("rateFiles").onclick = () => task("priorities");
   $("copyTask").onclick = async () => {

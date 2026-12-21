@@ -81,8 +81,9 @@
         </div>
         <div class="actions">
           <nav aria-label="查看内容">
-            <button id="guideTab" aria-pressed="true"><i data-icon="branch"></i>导读</button>
-            <button id="diffTab" aria-pressed="true"><i data-icon="diff"></i>提交差异</button>
+            <button id="guideTab" aria-pressed="true"><i data-icon="book"></i>导读</button>
+            <button id="deepTab" aria-pressed="false"><i data-icon="branch"></i>精读</button>
+            <button id="diffTab" aria-pressed="false"><i data-icon="diff"></i>提交差异</button>
             <button id="aiTab" aria-pressed="false"><i data-icon="spark"></i>懒人检视</button>
           </nav>
           <button class="primary" id="mission"><i data-icon="copy"></i>交给 Agent</button>
@@ -99,6 +100,7 @@
         <div id="guideUndo" hidden><span id="trashNote"></span><button id="restoreGuide" class="link">撤销删除</button></div>
         <div id="guideError" role="alert" hidden></div>
         <section id="guide" hidden>
+          <article id="summary" aria-label="提交导读" tabindex="0" hidden></article>
           <div id="paper" tabindex="0"></div>
         </section>
         <div class="scope">

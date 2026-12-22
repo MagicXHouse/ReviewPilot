@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 import app
+import inheritance
 import protocol
 import report
 from repository import ReviewError
@@ -81,6 +82,18 @@ class ContractTests(unittest.TestCase):
         del body["glossary"], body["background"], body["pages"][0]["design"]
         protocol.validate(doc)
 
+    def test_chapter_context_and_primer(self):
+        doc = sample()
+        page = doc["report"]["pages"][0]
+        page["context"]["skipTo"] = page["id"]
+        with self.assertRaisesRegex(ReviewError, "skipTo"):
+            protocol.validate(doc)
+        del page["context"]["skipTo"]
+        page["primer"]["claim"] = "missing"
+        with self.assertRaisesRegex(ReviewError, "primer"):
+            protocol.validate(doc)
+        del page["context"], page["primer"]
+        protocol.validate(doc)
     def test_graph_and_table(self):
         doc = sample()
         blocks = doc["report"]["pages"][0]["blocks"]
@@ -122,6 +135,7 @@ class ReaderTests(unittest.TestCase):
         git("config", "core.hooksPath", ".no-hooks")
         self.doc = sample()
         file = repo / "src/discount.ts"
+        self.git = git
         file.parent.mkdir()
         for side, op in (("base", ">"), ("head", ">=")):
             file.write_text("\n"*7 + f"if (total {op} 100) " + "{\n  discount();\n}\n")
@@ -212,6 +226,90 @@ class ReaderTests(unittest.TestCase):
             self.assertEqual(self.output.read_bytes(), original)
             self.assertTrue(draft.exists())
 
+    def rewrite(self):
+        self.write(self.doc)
+        version = self.read()["version"]
+        file = self.repo / "src/discount.ts"
+        file.write_text("\n"*7 + "if (total >= 90) {\n  discount();\n}\n")
+        self.git("add", ".")
+        self.git("commit", "--amend", "-m", "revised")
+        head = self.git("rev-parse", "HEAD")
+        params = dict(path=str(self.repo), sha=head)
+        result = app.handle("/api/guide/candidates", params, "")
+        self.assertEqual([(v["head"], v["name"]) for v in result["items"]], [(self.sha, "main")])
+        details = app.handle("/api/guide/compare", dict(params, previous=self.sha, name="main"), "")
+        self.assertEqual(details["origin"]["version"], version)
+        self.assertEqual(details["affected"], ["new"])
+        self.assertIn("boundary", details["claims"])
+        self.assertEqual(details["delta"]["total"], 1)
+        return head, details, report.location(self.repo, head, "main")
+
+    def test_inherit_requires_review_and_never_overwrites(self):
+        head, info, target = self.rewrite()
+        original = self.output.read_bytes()
+        old = self.read()
+        draft = inheritance.prepare(target, info, old)
+        doc = json.loads(draft.read_bytes())
+        self.assertEqual([s["id"] for s in doc["sources"]], ["old"])
+        self.assertEqual(report.listing(self.repo, head)["entries"], [])
+        rev = doc["report"]["revision"]
+        rev["updates"] = [dict(page="threshold", claim="boundary")]
+        doc["sources"].append(self.doc["sources"][1])
+        draft.write_text(json.dumps(doc))
+        with self.assertRaisesRegex(ReviewError, "旧行号"):
+            inheritance.publish(target, draft, self.repo, info, old)
+        self.assertFalse(target.exists())
+        rev["confirmed"] = [dict(ref="new", reason="门槛改为 90，条件仍在第 8 行。")]
+        doc["report"]["claims"][0]["text"] = "条件改成了满 90 元。"
+        doc["report"]["readingPath"] = [dict(pages=["stale"], bridge="旧路线")]
+        with self.assertRaisesRegex(ReviewError, "readingPath"):
+            protocol.validate(doc)
+        doc["report"]["readingPath"][0]["pages"] = ["threshold"]
+        draft.write_text(json.dumps(doc))
+        pending = inheritance.prepare(target, info, old)
+        pending.write_bytes(draft.read_bytes())
+        inheritance.publish(target, draft, self.repo, info, old)
+        self.assertFalse(draft.exists())
+        self.assertEqual(report.load_report(self.repo, head, "main")["report"]["revision"], rev)
+        with self.assertRaisesRegex(ReviewError, "已有同名"):
+            inheritance.publish(target, pending, self.repo, info, old)
+        self.assertTrue(pending.exists())
+        self.assertEqual(self.output.read_bytes(), original)
+
+    def test_inherit_rejects_stale_source_and_wrong_target(self):
+        head, info, target = self.rewrite()
+        old = self.read()
+        draft = inheritance.prepare(target, info, old)
+        doc = json.loads(draft.read_bytes())
+        doc["report"]["revision"]["updates"] = [dict(page="threshold", claim="boundary")]
+        doc["sources"].append(dict(self.doc["sources"][1], lines=[8, 9]))
+        correct = json.dumps(doc)
+        doc["snapshot"]["head"] = self.sha
+        draft.write_text(json.dumps(doc))
+        with self.assertRaises(ReviewError):
+            inheritance.publish(target, draft, self.repo, info, old)
+        self.doc["report"]["title"] = "changed"
+        self.write(self.doc)
+        draft.write_text(correct)
+        with self.assertRaisesRegex(ReviewError, "旧报告已变化"):
+            inheritance.publish(target, draft, self.repo, info, old)
+        with self.assertRaisesRegex(ReviewError, "旧报告已变化"):
+            inheritance.compare(self.repo, head, self.sha, "main", old["version"])
+        self.assertFalse(target.exists())
+
+    def test_inheritance_checks_both_sides_when_rebased(self):
+        self.write(self.doc)
+        self.git("commit", "--allow-empty", "-m", "another commit")
+        head = self.git("rev-parse", "HEAD")
+        result = inheritance.candidates(str(self.repo), head, self.sha)
+        self.assertFalse(result["items"][0]["sameBase"])
+        info, _ = inheritance.compare(self.repo, head, self.sha, "main")
+        self.assertEqual(info["affected"], ["old"])
+        self.assertEqual(info["origin"]["files"], 0)
+        with self.assertRaises(ReviewError):
+            inheritance.inspect_source(str(self.repo), head, head, "main")
+        with self.assertRaises(ReviewError):
+            inheritance.inspect_source(str(self.repo), head, self.sha, "../main")
     def test_parallel_agents_report_independently(self):
         def submit(priority):
             file = report.new_path(self.repo, self.sha, "same-agent")

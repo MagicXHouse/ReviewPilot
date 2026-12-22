@@ -32,6 +32,18 @@
 - `report.glossary` 有 1 至 80 项。每项包含 `term`（48 字内）、`definition`（220 字内）。可选 `example`（180 字内）和 `aliases`（1 至 5 个，每个 48 字内）。词条和别名全局唯一，按原文区分大小写。阅读器优先匹配长词，跳过源码和操作按钮。
 - `page.design.problem` 最多 200 字，说明这条规则要解决什么问题。`decision` 引用一条 fact 的 ID，第一处引用指向决定结果的源码。`counterexample` 与 `tradeoff` 各引用一条有证据的非 open 结论。假设去掉规则的推断用 inference，给定输入可算出的结果用 derivation。可选的 `check` 是任一章节中 check 块的 ID。设计说明在正文前展示，不占用章节的 8 个块。
 
+## 章节定位与入门图
+
+`page.context` 可选。用 `role` 说明这一步怎样影响整体，`audience` 告诉谁值得读，各最多 120 字。`skipTo` 可选，必须是其他章 ID。填写时让 role 能独立承接上文，避免重复 handoff。
+
+`page.primer` 在设计说明前显示。用 `title`（90 字）提出一个简单问题，`steps` 用 2 至 5 个有顺序的角色或动作表达关系，每步 `label` 最多 40 字、`action` 最多 110 字。`example` 给一个能观察的例子（200 字），`claim` 指向有证据的非 open 结论。见最小报告。按需使用，不为单个术语画图。
+
+## 继承记录
+
+仅继承时填写 `report.revision`。保留工具写入的旧提交 `head`、报告名 `name`、文件版本 `version`、两版间变化文件数 `files`、原位置内容变化的引用数 `affected`。这些统计用于安排复核，不能证明所有问题已经解决。旧报告如有 `readingPath`，应保留或按新版章节顺序同步更新。
+
+- `updates` 写 1 至 16 项，例如 `[{"page":"threshold","claim":"boundary"}]`。指向新版章节和含 head 证据的结论，首个引用优先指向本次新证据。用一两句说清这次修订改变了哪项判断。
+- 原位置内容已变化而重新核实后确需保留同一路径、同一行号时，在 `confirmed` 逐项说明，例如 `[{"ref":"new","reason":"比较符已变化，入口仍为该函数的第 8 至 10 行。"}]`。仅填写这些位置，每处一次。需要移动的引用必须重新定位。不要笼统确认。
 ## 前后变化
 
 diff 的 before 和 after 用源码 ID。确有新增或删除时可以一侧为 null。图只在能够帮助定位执行阶段、分支或资源所有权时使用。节点引用结论 ID，before 对应 base，after 对应 head。比较图必须有两侧证据。单侧图 mode 选 head 或 base，另一侧填 null。节点按阅读顺序排列，pageId 可选。每图至多 12 个节点。边表示 call 调用、data 数据传递、order 先后顺序、owns 所有权，有条件的边要在结论里讲明条件。推断关系引用 inference。

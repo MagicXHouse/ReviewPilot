@@ -96,6 +96,7 @@
             <span id="reportState" role="status"></span>
             <button id="terms" class="link" hidden>术语表</button>
             <button id="upgrade" class="link" hidden>AI 修改当前报告</button>
+            <button id="inherit" class="link" hidden>继承旧报告</button>
             <button id="parallelTask" class="link" title="复制同一份任务，交给多个 Agent 同时生成报告">＋ 并行评审</button>
             <button id="reloadGuide" class="link"><i data-icon="refresh"></i>刷新</button>
             <button id="deleteGuide" class="link" hidden>删除报告</button>
@@ -172,6 +173,10 @@
     <section id="quickAnswer" aria-live="polite" hidden></section>
   </dialog>
   <div id="termTip" role="tooltip" hidden></div>
+  <dialog id="historyPicker" aria-labelledby="historyTitle">
+    <h2 id="historyTitle">继承旧报告<button class="icon" data-close aria-label="关闭"><i data-icon="close"></i></button></h2>
+    <div id="historyBody"></div>
+  </dialog>
   <dialog id="dictionary" aria-labelledby="dictionaryTitle">
     <h2 id="dictionaryTitle">本报告的术语<button class="icon" data-close aria-label="关闭"><i data-icon="close"></i></button></h2>
     <div id="definitions"></div>

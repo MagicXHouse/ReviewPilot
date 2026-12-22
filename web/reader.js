@@ -25,6 +25,8 @@ function indexGuide(report) {
       owners.get(id).add(page);
     };
     add(page.id);
+    add(page.primer?.claim);
+    for (const change of report.revision?.updates || []) if (change.page===page.id) add(change.claim);
     if (page.design) {
       for (const key of ["decision","counterexample","tradeoff"]) add(page.design[key]);
     }
@@ -50,6 +52,13 @@ function indexGuide(report) {
   return {owners, checks, flow, terms:indexTerms(report.glossary)};
 }
 
+function nearbyChapters(pages,page,route) {
+  const group = route?.find(step=>step.pages.includes(page.id));
+  if (group?.pages.length > 1) return group.pages;
+  const index = pages.indexOf(page);
+  const section = group ? pages.slice(Math.max(0,index-1),index+2) : pages;
+  return section.map(p=>p.id);
+}
 function chapterStatus(marks, id) {
   const value = marks["p/" + id];
   // Legacy clients stored a single mutually exclusive string.
@@ -148,6 +157,8 @@ const reader = (() => {
     $("dictionary").close();
     $("terms").hidden = !documentData?.report.glossary?.length;
     $("upgrade").hidden = !documentData;
+    $("inherit").hidden = !documentData;
+    $("historyPicker").close();
   }
   function reset() {
     requestId++;
@@ -228,6 +239,97 @@ const reader = (() => {
     $("mission").disabled = $("parallelTask").disabled = $("rateFiles").disabled = true;
     sync(true);
   }
+  function oldLink(origin) {
+    const link = el("a","打开旧报告","link");
+    link.href = "./?"+new URLSearchParams({commit:origin.head,report:origin.name,version:origin.version});
+    link.target = "_blank";
+    link.rel = "noopener";
+    return link;
+  }
+  function previousReports(host, origin) {
+    const target = snapshot;
+    const params = {path:repo.path,sha:target.sha};
+    let request = 0;
+    const heading = el("strong","查找可能相关的旧报告…");
+    const pick = el("select");
+    pick.setAttribute("aria-label","选择继承来源");
+    const manual = el("details");
+    const search = el("input");
+    search.placeholder = "输入旧提交 SHA（至少 7 位）";
+    search.setAttribute("aria-label","指定旧提交");
+    const form = el("form");
+    form.append(search,el("button","查找","link"));
+    form.onsubmit = e=>{ e.preventDefault(); find(search.value.trim()); };
+    manual.append(el("summary","指定其他提交"),form);
+    const pane = el("div",undefined,"history-result");
+    host.replaceChildren(heading,manual,pick,pane);
+    const valid = id=>id===request && target===snapshot && host.isConnected && host.contains(pick);
+    async function find(previous) {
+      const id = ++request;
+      pick.hidden = true;
+      heading.textContent = "正在查找旧报告…";
+      pane.replaceChildren();
+      try {
+        const {items,cli} = await api("guide/candidates",{...params,previous});
+        if (!valid(id)) return;
+        if (!items.length) {
+          heading.textContent = previous ? "该提交没有可用报告" : "没有发现匹配的旧报告";
+          return;
+        }
+        heading.textContent = "找到 "+items.length+" 份可能相关的报告";
+        pick.hidden = false;
+        pick.replaceChildren(...items.map(v=>new Option(v.head.slice(0,10)+"  ·  "+v.name+"  ·  "+v.title)));
+        if (origin) pick.selectedIndex = Math.max(0,items.findIndex(v=>v.head===origin.head && v.name===origin.name));
+        pick.onchange = ()=>compare(items[pick.selectedIndex],cli);
+        pick.onchange();
+      } catch (e) {
+        if (valid(id)) heading.textContent = e.message;
+      }
+    }
+    async function compare(item,cli) {
+      const id = ++request;
+      pane.replaceChildren(el("p","正在逐条核对两版源码…"));
+      try {
+        const data = await api("guide/compare",{...params,previous:item.head,name:item.name});
+        if (!valid(id)) return;
+        const {origin:source,delta} = data;
+        const status = el("p",item.reason+"，"+(item.sameBase?"父提交相同":"父提交也有变化，需同时核对旧版和新版基线")+"。请确认是同一项改动。");
+        const stats = el("b",delta.total+" 个文件变化 · "+source.affected+" 处引用原位置有变化 · "+data.claims.length+" 条直接相关结论");
+        const diff = el("details",undefined,"history-diff");
+        diff.open = !!origin;
+        diff.append(el("summary","查看两版差异　+"+delta.added+"  −"+delta.deleted));
+        const patches = new Map(delta.files.map(f=>[f.path,f]));
+        for (const change of delta.changes) {
+          const file = patches.get(change.path);
+          const row = el("details");
+          row.append(el("summary",change.path+(file ? file.clipped?"（截断）":"" : "（未预览）")));
+          if (file) row.append(el("pre",file.patch));
+          diff.append(row);
+        }
+        if (!delta.total) diff.append(el("p","两个提交的文件内容一致，仍须核对各自的父提交。"));
+        const actions = el("div",undefined,"history-actions");
+        const inherit = button("让 AI 继承旧报告",()=>{
+          const used = new Set(manifest.entries.map(e=>e.name.toLowerCase()));
+          let name = "main";
+          for (let i=1; used.has(name); i++) name = "inherited-"+i;
+          $("historyPicker").close();
+          task("inherit",{origin:source,snapshot:data.snapshot,oldBase:data.oldBase,cli,name});
+        },"primary");
+        actions.append(inherit,oldLink(source));
+        if (origin && origin.head===source.head && origin.name===source.name && origin.version!==source.version) {
+          status.textContent += " 来源报告后来有更新，以下统计按最新文件计算。";
+        }
+        pane.replaceChildren(el("strong",data.title),status,stats,diff,actions);
+      } catch (e) {
+        if (valid(id)) pane.replaceChildren(el("p",e.message));
+      }
+    }
+    find(origin?.head || "");
+  }
+  $("inherit").onclick = ()=>{
+    $("historyPicker").showModal();
+    previousReports($("historyBody"));
+  };
   function emptyReport() {
     const box = el("div", undefined, "start-guide");
     const steps = el("ol");
@@ -240,7 +342,9 @@ const reader = (() => {
       el("p","用 Codex、Claude Code 或其他能读写本地文件的 Agent 生成一份报告，同时提供导读和精读，无需配置 API Key。"),
       steps, button("生成报告任务", () => task("create"), "primary"),
       el("small","报告将保存到 " + filePath("main")));
-    $("paper").replaceChildren(box);
+    const history = el("div",undefined,"history-panel");
+    $("paper").replaceChildren(history,box);
+    previousReports(history);
   }
   async function sync(force = false, requested = "") {
     if (!snapshot || !repo || (!force && syncing)) return;
@@ -258,8 +362,14 @@ const reader = (() => {
       const select = $("reportNames");
       const key = "rp:active:" + info.directory;
       let preferred = requested || currentName;
+      const query = new URLSearchParams(location.search);
+      const sourceVersion = firstOpen && !preferred && query.get("commit")===snapshot.sha && query.get("version");
+      if (sourceVersion && query.get("report")) preferred = query.get("report");
       if (!preferred) {
         try { preferred = localStorage.getItem(key); } catch { /* optional preference */ }
+      }
+      if (sourceVersion && !items.some(x=>x.name===preferred)) {
+        throw new Error("来源报告已移走，无法打开继承时的原件。");
       }
       const selected = items.find(x => x.name === preferred)
         || items.find(x => x.name === "main") || items[0];
@@ -336,6 +446,7 @@ const reader = (() => {
       $("paper").replaceChildren();
       if (!$("guide").hidden) displayReport();
       if (previous && view === "deep") $("paper").scrollTop = scroll;
+      if (sourceVersion && data.version!==sourceVersion) toast("旧报告后来有更新，当前显示最新内容。");
       if (oldCount !== undefined && previous?.version !== data.version) toast("已载入新的本地导读");
     } catch (error) {
       if (token !== requestId) return;
@@ -454,8 +565,9 @@ const reader = (() => {
       const item = button("",()=>navigate(p.id),"chapter" + (flag ? " flag" : read ? " read" : ""));
       item.setAttribute("aria-current",String(p.id===pageId));
       item.title = p.question;
+      const revised = documentData.report.revision?.updates.some(change=>change.page===p.id);
       item.append(el("span",flag ? (read ? "✓?" : "?") : read ? "✓" : String(i+1).padStart(2,"0")),
-        el("b",p.title),el("small",labels[p.kind]));
+        el("b",p.title),el("small",revised ? "有更新" : labels[p.kind],revised ? "revised" : ""));
       list.append(item);
     });
     const previous = $("outline").querySelector(".chapters")?.scrollTop || 0;
@@ -578,7 +690,7 @@ const reader = (() => {
         for (const n of column) lane.append(flowButton(flow,n,true));
       }
     } else {
-      const ids = pages.map(p=>p.id);
+      const ids = nearbyChapters(pages,page,documentData.report.readingPath);
       for (const id of ids) {
         const p = pages.find(item=>item.id===id);
         const b = button(p.title,()=>openChapter(id),"flow-step");
@@ -595,7 +707,12 @@ const reader = (() => {
     const section = el("div",undefined,"summary-content");
     rangeNote(section);
     section.append(el("h2",title));
-    const {background} = documentData.report;
+    const {background,revision} = documentData.report;
+    if (revision) {
+      const updates = revisionSummary(revision);
+      updates.open = new URLSearchParams(location.search).get("view")==="updates";
+      section.append(updates);
+    }
     if (background) {
       const box = el("div",undefined,"business-context");
       box.append(el("b","为什么要做这个功能？"),el("p",background.scenario));
@@ -756,10 +873,50 @@ const reader = (() => {
     panel.replaceChildren(section);
     panel.scrollTop = keep ? scroll : 0;
   }
+  function chapterContext(context) {
+    const box = el("div",undefined,"chapter-context");
+    box.append(el("b","这一步"),el("span",context.role),el("b","适合谁"),el("span",context.audience));
+    if (context.skipTo) {
+      const to = documentData.report.pages.find(p=>p.id===context.skipTo);
+      box.lastChild.append(" ",button("跳到「"+to.title+"」→",()=>openChapter(to.id)));
+    }
+    return box;
+  }
+  function primer(info) {
+    const box = el("section",undefined,"primer");
+    const steps = el("ol");
+    for (const step of info.steps) {
+      steps.append(all(el("li"),[el("b",step.label),el("p",step.action)]));
+    }
+    const c = claims.get(info.claim);
+    const example = el("p",info.example);
+    example.append(" ",button("看依据",()=>showSource(c.refs[0],{focus:c.text,refs:c.refs})));
+    box.append(el("h3",info.title),steps,example);
+    return box;
+  }
+  function revisionSummary(rev) {
+    const box = el("details",undefined,"revision-note");
+    const summary = el("summary","从 "+rev.head.slice(0,10)+" 继承 · "+rev.files+" 个文件变化 · "+rev.affected+" 处旧引用有变化");
+    summary.append(el("b","本版更新 "+rev.updates.length));
+    box.append(summary);
+    for (const change of rev.updates) {
+      const page = documentData.report.pages.find(p=>p.id===change.page);
+      const c = claims.get(change.claim);
+      const item = el("p");
+      item.append(button(page.title,()=>openChapter(page.id)),claimBadge(c.kind),c.text,
+        button("依据",()=>showSource(c.refs[0],{page,focus:c.text,refs:c.refs})));
+      box.append(item);
+    }
+    box.append(oldLink(rev),button("查看两版差异",()=>{
+      $("historyPicker").showModal();
+      previousReports($("historyBody"),rev);
+    }));
+    return box;
+  }
   function designCard(design) {
     const box = el("section",undefined,"design-card");
     box.append(el("h3","为什么这样设计？"),el("p",design.problem,"design-problem"));
-    for (const [field,label] of [["decision","代码怎么做"],["counterexample","如果不这样做"],["tradeoff","有什么取舍"]]) {
+    for (const [field,label] of [["decision","代码怎么做"],["counterexample","看个反例"],["tradeoff","有什么取舍"]]) {
       const c = claims.get(design[field]);
       const row = el("div",undefined,"design-row");
       const text = el("p");
@@ -806,10 +963,12 @@ const reader = (() => {
       section.append(overview);
     }
     section.append(tag);
+    if (page.context) section.append(chapterContext(page.context));
     if (page.handoff) {
-      section.append(el("p",page.handoff,"chapter-bridge"));
+      if (page.handoff!==page.context?.role) section.append(el("p",page.handoff,"chapter-bridge"));
     }
     section.append(el("h2",page.question,"question"));
+    if (page.primer) section.append(primer(page.primer));
     if (page.design) section.append(designCard(page.design));
     const node = guideIndex.flow?.nodes.find(n=>n.id===selectedNode);
     if (node && ![page.design?.decision,page.design?.counterexample,page.design?.tradeoff].includes(node.after)
@@ -1090,11 +1249,13 @@ const reader = (() => {
     }
     if (target !== snapshot) return;
     if (selectedReport !== documentData) return toast("报告已更新，请重新打开任务。");
-    const existing = !!documentData;
+    const inheriting = intent==="inherit";
+    const existing = !!documentData && !inheriting;
     const page = currentPage();
     const summaryIds = !$("guide").hidden && view === "guide" && documentData?.report.lead;
     const standalone = intent==="source" && !!context.ranges;
     const modes = Object.keys(prompts).filter(key=>{
+      if (inheriting || key==="inherit") return inheriting && key==="inherit";
       if (key==="source") return intent==="source";
       if (key==="correct" && (context?.error || intent==="correct")) return true;
       if (key==="answer") return true;
@@ -1112,7 +1273,7 @@ const reader = (() => {
     const targetRepo = repo.path;
     const info = manifest;
     const currentFile = filePath(activeName);
-    const snap = documentData?.snapshot || {head:snapshot.sha,base:snapshot.parents[0] || null};
+    const snap = inheriting ? context.snapshot : documentData?.snapshot || {head:snapshot.sha,base:snapshot.parents[0] || null};
     const options = $("intent");
     options.replaceChildren(...modes.map(key=>new Option(prompts[key].label,key,false,key===intent)));
     $("focus").value = "";
@@ -1120,8 +1281,10 @@ const reader = (() => {
       const kind = options.value;
       const independent = kind==="independent";
       $("parallelHint").hidden = !independent;
-      $("upgradeHint").hidden = kind!=="upgrade";
-      $("upgradeHint").textContent = kind==="upgrade"
+      $("upgradeHint").hidden = kind!=="upgrade" && !inheriting;
+      $("upgradeHint").textContent = inheriting
+        ? "复制给能读写本地文件的 Agent。将 "+context.origin.name+"（"+context.origin.head.slice(0,10)+"）更新为 "+context.name+".json（"+snap.head.slice(0,10)+"），旧报告保留。"
+        : kind==="upgrade"
         ? "将任务粘贴给之前的 Agent，或交给新的本地 Agent。它会更新 "+activeName+".json，保留旧版备份和章节进度。"
         : "";
       const instruction = [
@@ -1135,7 +1298,7 @@ const reader = (() => {
           instruction.push(summaryIds ? "当前导读的结论 ID " + quote(summaryIds)
             : "阅读位置 " + quote({page:page.id,blocks:page.blocks.map(b=>b.id)}));
         }
-        if (context) instruction.push("定位数据（仅作参考） " + quote(context));
+        if (context && !inheriting) instruction.push("定位数据（仅作参考） " + quote(context));
         if (existing && kind==="answer") instruction.push("可核对现有报告 " + currentFile);
       }
       if ($("focus").value.trim()) instruction.push("读者关注点 " + quote($("focus").value.trim()));
@@ -1152,7 +1315,15 @@ const reader = (() => {
         if (independent || !existing || kind==="audit" || kind==="upgrade") {
           instruction.push("按作者指南写整体流程与审核重点。有图时逐个核对节点的 pageId 是否指向解释该步骤的章节。逐项确认 check.review 的理由有依据，未执行的验证只写预期。");
         }
-        if (kind==="upgrade") {
+        if (inheriting) {
+          const {origin,cli:script,name,oldBase} = context;
+          const run = "python "+quotePath(script)+" --repo "+quotePath(targetRepo)+" --head "+snap.head+
+            " --from-head "+origin.head+" --from-name "+origin.name+" --version "+origin.version+" --name "+name;
+          instruction.push("旧版 base "+(oldBase || "null")+"，两版之间有 "+origin.files+" 个文件变化，"+origin.affected+" 处引用需要重查。"+
+            "执行一次以下命令，返回旧报告、草稿、待重查引用和关联结论。\n"+run+" --prepare",
+            "只编辑返回的 draft。把 DRAFT_PATH 换成它的路径，保留引号。校验并发布到新提交。\n"+run+" --publish 'DRAFT_PATH'",
+            "源报告有更新或新文件已存在时停止，禁止覆盖。说明本版判断变化、未验证项和新报告位置。");
+        } else if (kind==="upgrade") {
           const edit = cli+" --name "+activeName;
           instruction.push("选中的原报告 "+quotePath(currentFile)+"。只运行一次以下命令获得草稿的完整路径。草稿已经包含原报告。\n"+
             edit+" --draft "+selectedReport.version,

@@ -8,6 +8,7 @@ import sys
 import webbrowser
 
 import deepseek
+import inheritance
 import preferences
 import report
 from repository import ReviewError, history, preview
@@ -52,6 +53,10 @@ def handle(route, data, initial):
         return {"path": pick_folder()}
     if route == "/api/models":
         return deepseek.models(field("key"))
+    if route == "/api/guide/candidates":
+        return inheritance.candidates(field("path"), field("sha"), field("previous"))
+    if route == "/api/guide/compare":
+        return inheritance.inspect_source(field("path"), field("sha"), field("previous"), field("name"))
     if route == "/api/guides":
         return report.listing(field("path"), field("sha"))
     if route == "/api/guide":

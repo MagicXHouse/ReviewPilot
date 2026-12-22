@@ -108,7 +108,7 @@ def batch(root, mode, objects):
     return proc.stdout
 
 
-def excerpts(root, data):
+def excerpts(root, data, *, comparing=False):
     """Validate all referenced blobs in two Git processes, even for long guides."""
     snapshot = data["snapshot"]
     requests = {}
@@ -116,37 +116,52 @@ def excerpts(root, data):
         path = ref["path"]
         left, right = ref["lines"]
         version = snapshot[ref["side"]]
+        if comparing and not version:
+            continue
         require(version, f"{ref['id']} 的版本不存在。")
         require(not any(v in path for v in ("\r", "\n", "\\", ":"))
                 and all(part not in ("", ".", "..", ".git") for part in path.split("/"))
                 and not SECRET_PATH.search(path), f"{ref['id']} 的路径被拒绝。")
         require(left <= right < left + 150, f"{ref['id']} 需要一段连续的 1 至 150 行源码。")
         requests.setdefault(version + ":" + path, []).append(ref)
+    if not requests:
+        return {}
     headers = batch(root, "--batch-check", requests).splitlines()
     require(len(headers) == len(requests), "源码目录与 Git 对象数量不一致。")
     blobs = {}
     for header, refs in zip(headers, requests.values()):
         parts = header.split()
+        if comparing and (len(parts) != 3 or parts[1] != b"blob"):
+            continue
         require(len(parts) == 3 and parts[1] == b"blob", f"{refs[0]['id']} 找不到指定版本的文件。")
         oid = parts[0].decode("ascii")
         blobs[oid] = int(parts[2])
         for ref in refs:
-            require(ref.get("blob", oid) == oid, f"{ref['id']} 的 blob 与 Git 不一致。")
+            require(comparing or ref.get("blob", oid) == oid, f"{ref['id']} 的 blob 与 Git 不一致。")
             ref["blob"] = oid
     require(sum(blobs.values()) <= RAW_LIMIT, "引用文件总大小超过 16 MB，请拆分报告。")
+    if not blobs:
+        return {}
     stream = io.BytesIO(batch(root, "--batch", blobs))
     content = {}
     for oid, size in blobs.items():
         require(stream.readline().split() == [oid.encode(), b"blob", str(size).encode()],
                 "读取源码时版本已变化，请重新加载。")
         raw = stream.read(size)
-        require(b"\0" not in raw and stream.read(1) == b"\n", "不能引用二进制文件。")
+        require(stream.read(1) == b"\n", "读取源码失败。")
+        if comparing and b"\0" in raw:
+            continue
+        require(b"\0" not in raw, "不能引用二进制文件。")
         content[oid] = raw.decode("utf-8", "replace").removesuffix("\n").split("\n") if raw else []
     result = {}
     budget = 2_000_000
     for ref in data["sources"]:
+        if comparing and ref.get("blob") not in content:
+            continue
         lines = content[ref["blob"]]
         first, last = ref["lines"]
+        if comparing and last > len(lines):
+            continue
         require(last <= len(lines), f"{ref['id']} 超出 {ref['path']} 的 {len(lines)} 行范围。")
         start, end = max(1, first - 5), min(last + 5, len(lines))
         snippet = [line.removesuffix("\r") for line in lines[start - 1:end]]
@@ -225,6 +240,10 @@ def apply_draft(root, head, name, draft):
     require(hashlib.sha256(original).hexdigest() == expected, "报告已被修改，未覆盖。")
     old = verify_report(root, head, original)
     require(old["snapshot"] == data["snapshot"], "草稿不能改变原报告的比较范围。")
+    original_revision = old["report"].get("revision", {})
+    revision_info = data["report"].get("revision", {})
+    for key in ("head", "name", "version", "files", "affected"):
+        require(original_revision.get(key) == revision_info.get(key), "不能改写报告的继承来源。")
     ids = {p["id"] for p in data["report"]["pages"]}
     require(all(p["id"] in ids for p in old["report"]["pages"]), "请保留原章节 ID，以便恢复阅读进度。")
     reviewed = {item["path"] for item in data["report"].get("fileReviews", [])}

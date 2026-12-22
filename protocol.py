@@ -57,14 +57,24 @@ BACKGROUND = obj(scenario=text(260), **{"scope?": text(160)})
 TERM = obj(term=text(48), definition=text(220),
            **{"example?": text(180), "aliases?": many(text(48), 1, 5)})
 DESIGN = obj(problem=text(200), decision=ID, counterexample=ID, tradeoff=ID, **{"check?": ID})
+CONTEXT = obj(role=text(120), audience=text(120), **{"skipTo?": ID})
+PRIMER = obj(title=text(90), steps=many(obj(label=text(40), action=text(110)), 2, 5),
+             example=text(200), claim=ID)
+COUNT = dict(type="integer", minimum=0)
+REVISION = obj(head=SHA, name=dict(type="string", pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,59}$"),
+               version=dict(type="string", pattern=r"^[a-f0-9]{64}$"), files=COUNT, affected=COUNT,
+               updates=many(obj(page=ID, claim=ID), 1, 16),
+               **{"confirmed?": many(obj(ref=ID, reason=text(180)), 1, 800)})
 PAGE = obj(id=ID, title=text(100), question=text(350),
            kind=one("overview", "architecture", "guide", "risk", "detail"),
-           blocks=many(dict(anyOf=SHAPES), 1, 8), **{"handoff?": text(160), "design?": DESIGN})
+           blocks=many(dict(anyOf=SHAPES), 1, 8), **{"handoff?": text(160), "design?": DESIGN,
+                                                    "context?": CONTEXT, "primer?": PRIMER})
 FILE_REVIEW = obj(path=text(700), priority=one("high", "medium", "low"), reason=text(300))
 REPORT = obj(type=one("report"), title=text(160), lead=many(ID, 1, 10),
              claims=many(CLAIM, 1, 640), pages=many(PAGE, 1, 80),
-             **{"background?": BACKGROUND, "glossary?": many(TERM, 1, 80)},
+             **{"background?": BACKGROUND, "glossary?": many(TERM, 1, 80), "revision?": REVISION},
              **{"fileReviews?": many(FILE_REVIEW, 0, 5000)},
+             **{"readingPath?": many(obj(pages=many(ID, 1, 80), bridge=text(160)), 1, 6)},
              gaps=many(obj(target=ID, reason=text(), next=text()), 0))
 SCHEMA = obj(schemaVersion=one("1.0"),
              snapshot=obj(head=SHA, base=nullable(SHA),
@@ -110,7 +120,7 @@ def shape(value, spec, path="$"):
         if "pattern" in spec:
             require(re.fullmatch(spec["pattern"], value), f"{path} 格式不正确。")
     elif kind == "integer":
-        require(value >= spec["minimum"], f"{path} 必须为正数。")
+        require(value >= spec["minimum"], f"{path} 不能小于 {spec['minimum']}。")
 
 
 def indexed(items, label):
@@ -162,8 +172,26 @@ def validate(data):
         claim(ref, "lead")
     if "background" in report:
         require(claims[report["lead"][0]]["kind"] != "open", "背景后应给出有依据的概述。")
+    if "readingPath" in report:
+        order = [key for group in report["readingPath"] for key in group["pages"]]
+        require(order == list(pages), "请同步更新 readingPath 的章节引用。")
+    if "revision" in report:
+        rev = report["revision"]
+        require(rev["head"] != data["snapshot"]["head"], "继承来源不能是当前提交。")
+        for update in rev["updates"]:
+            require(update["page"] in pages, "revision.updates 应指向本版章节。")
+            claim(update["claim"], "revision.updates", "head")
+        for item in rev.get("confirmed", []):
+            source(item["ref"], "revision.confirmed")
     checks = {block["id"] for block in blocks if block["type"] == "check"}
     for page in pages.values():
+        skip = page.get("context", {}).get("skipTo")
+        if skip:
+            require(skip in pages and skip != page["id"], "context.skipTo 需要指向其他章节。")
+        if "primer" in page:
+            ref = page["primer"]["claim"]
+            claim(ref, "primer")
+            require(claims[ref]["kind"] != "open", "primer 需要有依据的结论。")
         if "design" not in page:
             continue
         design = page["design"]

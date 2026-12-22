@@ -11,6 +11,13 @@ const context = {$:()=>({}),setTimeout(){},document:events,window:events};
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../web/reader.js"),"utf8"),context);
 const {indexGuide,chapterStatus,flowLayers,indexTerms} = context;
 
+test("a single chapter off the main flow still shows its neighbours",()=>{
+  const chapters = ["a","b","c","d"].map(id=>({id}));
+  const route = [{pages:["a","b"]},{pages:["c"]},{pages:["d"]}];
+  assert.deepEqual([...context.nearbyChapters(chapters,chapters[2],route)],["b","c","d"]);
+  assert.deepEqual([...context.nearbyChapters(chapters,chapters[0],route)],["a","b"]);
+});
+
 test("glossary prefers the longest literal term and respects identifier boundaries",()=>{
   const scale = {term:"相机倍率",aliases:["screenScale","scale.x"]};
   const {pattern,words} = indexTerms([{term:"相机"},scale,{term:"C++"}]);
@@ -29,6 +36,12 @@ test("design evidence and cross-chapter checks remain discoverable",()=>{
   assert.equal(checks.find(c=>c.block.id===guide.design.check).page,detail);
 });
 
+test("intro diagrams and revision notes link back to the relevant chapters",()=>{
+  const page = {id:"start",primer:{claim:"basics"},blocks:[]};
+  const {owners} = indexGuide({pages:[page],revision:{updates:[{claim:"update",page:"start"}]}});
+  assert.deepEqual([...owners.get("basics")],[page]);
+  assert.deepEqual([...owners.get("update")],[page]);
+});
 test("preserve legacy progress and distinguish reading from review",()=>{
   const status = value=>({...chapterStatus({"p/a":value},"a")});
   assert.deepEqual(status("read"),{read:true,flag:false});

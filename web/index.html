@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="/files.css">
   <script defer src="/app.js"></script>
   <script defer src="/summaries.js"></script>
+  <script defer src="/questions.js"></script>
   <script defer src="/reader.js"></script>
   <script defer src="/lookup.js"></script>
   <script defer src="/files.js"></script>
@@ -96,6 +97,7 @@
             <select id="reportNames" aria-label="切换报告" hidden></select>
             <span id="reportState" role="status"></span>
             <button id="terms" class="link" hidden>术语表</button>
+            <button id="questions" class="link" hidden title="选中报告中的文字，记下没读懂的地方">阅读疑问 <span id="questionCount">0</span></button>
             <button id="upgrade" class="link" hidden>AI 修改当前报告</button>
             <button id="inherit" class="link" hidden>继承旧报告</button>
             <button id="parallelTask" class="link" title="复制同一份任务，交给多个 Agent 同时生成报告">＋ 并行评审</button>
@@ -189,6 +191,33 @@
   <dialog id="dictionary" aria-labelledby="dictionaryTitle">
     <h2 id="dictionaryTitle">本报告的术语<button class="icon" data-close aria-label="关闭"><i data-icon="close"></i></button></h2>
     <div id="definitions"></div>
+  </dialog>
+  <button id="addQuestion" hidden>＋ 添加疑问</button>
+  <dialog id="questionEditor" aria-labelledby="questionEditTitle">
+    <form id="questionForm">
+      <h2 id="questionEditTitle">添加疑问</h2>
+      <p id="questionLocation"></p>
+      <blockquote id="questionQuote"></blockquote>
+      <label for="questionInput">哪里没看懂？</label>
+      <textarea id="questionInput" rows="4" maxlength="2000" required autofocus placeholder="例如，为什么要先清除深度？如果不清除，画面会怎样？"></textarea>
+      <div class="buttons">
+        <button class="secondary" type="button" data-close>取消</button>
+        <button id="saveQuestion" class="primary">保存疑问</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="questionList" aria-labelledby="questionTitle">
+    <h2 id="questionTitle">阅读疑问<button class="icon" data-close aria-label="关闭"><i data-icon="close"></i></button></h2>
+    <p id="questionReport"></p>
+    <div id="questionCards"></div>
+    <div class="question-footer">
+      <div id="questionStatus" role="status"></div>
+      <p>未勾选的交给 Agent 解答。勾选「我已理解」后，才会加入改写任务。</p>
+      <div class="question-actions">
+        <button class="primary" id="askQuestions">复制解答任务</button>
+        <button class="secondary" id="rewriteQuestions">复制改写任务</button>
+      </div>
+    </div>
   </dialog>
   <dialog id="task" aria-labelledby="taskTitle">
     <h2 id="taskTitle">交给 Agent<button class="icon" data-close aria-label="关闭"><i data-icon="close"></i></button></h2>

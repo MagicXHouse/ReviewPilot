@@ -163,6 +163,7 @@ const reader = (() => {
   window.addEventListener("resize",hideTerm);
   function reportTools() {
     hideTerm();
+    if (!documentData) readingQuestions.bind(null);
     $("dictionary").close();
     $("terms").hidden = !documentData?.report.glossary?.length;
     $("upgrade").hidden = !documentData;
@@ -201,6 +202,7 @@ const reader = (() => {
   }
   function leave(ai = false) {
     hideTerm();
+    readingQuestions.show(null);
     changedFiles.show(false);
     $("reportBar").hidden = ai;
     $("guide").hidden = true;
@@ -229,7 +231,10 @@ const reader = (() => {
     if (view === "audit") renderAudit();
     else if (view === "guide") renderSummary();
     else if (!$("paper").childElementCount) renderPage();
-    else outline();
+    else {
+      outline();
+      showChapterQuestions();
+    }
   }
   function enter(mode = "guide") {
     hideTerm();
@@ -451,6 +456,9 @@ const reader = (() => {
       evidence = new Map(data.sources.map(s => [s.id, s]));
       claims = new Map(data.report.claims.map(c => [c.id, c]));
       progressKey = "rp:guide:" + info.directory + "/" + currentName;
+      readingQuestions.bind("rp:questions:"+info.directory+"/"+currentName, data.version,
+        snapshot.sha.slice(0,10)+" · "+currentName+".json", jumpToQuestion,
+        (rewrite,items)=>task(rewrite ? "upgrade" : "answer",null,items));
       try { marks = JSON.parse(localStorage.getItem(progressKey)) || {}; } catch { marks = {}; }
       const here = firstOpen && new URLSearchParams(location.search).get("page");
       if (firstOpen && new URLSearchParams(location.search).get("view")==="audit") view = "audit";
@@ -485,7 +493,7 @@ const reader = (() => {
   }
   async function observe() {
     if (!document.hidden && !$("reportBar").hidden && snapshot && manifest &&
-        !$("deleteModal").open && !busy) await sync();
+        !$("deleteModal").open && !$("questionEditor").open && !busy) await sync();
     setTimeout(observe, 2600);
   }
   setTimeout(observe, 2600);
@@ -550,6 +558,19 @@ const reader = (() => {
   }
   function currentPage() {
     return documentData?.report.pages.find(p => p.id === pageId);
+  }
+  function jumpToQuestion(item) {
+    if (item.view==="deep") {
+      if (!documentData.report.pages.some(page=>page.id===item.pageId)) return false;
+      openChapter(item.pageId);
+    } else if (item.view==="audit") openAudit(item.filter);
+    else enter("guide");
+    return true;
+  }
+  function showChapterQuestions() {
+    const page = currentPage();
+    readingQuestions.show($("paper"),{view:"deep",pageId:page.id,
+      location:"第 "+(documentData.report.pages.indexOf(page)+1)+" 章 · "+page.title});
   }
   function navigate(id, nodeId) {
     hideTerm();
@@ -782,6 +803,7 @@ const reader = (() => {
     annotate(section);
     $("summary").replaceChildren(section);
     $("summary").scrollTop = 0;
+    readingQuestions.show($("summary"),{view:"guide",location:"导读 · "+title});
   }
   function auditLinks(page) {
     const links = el("div",undefined,"audit-links");
@@ -889,6 +911,7 @@ const reader = (() => {
     annotate(section);
     panel.replaceChildren(section);
     panel.scrollTop = keep ? scroll : 0;
+    readingQuestions.show(panel,{view:"audit",filter:auditFilter,location:"审核重点"});
   }
   function chapterContext(context) {
     const box = el("div",undefined,"chapter-context");
@@ -1013,6 +1036,7 @@ const reader = (() => {
     annotate(section);
     paper.replaceChildren(section);
     paper.scrollTop = 0;
+    showChapterQuestions();
     const current = position.querySelector('[aria-current="step"]');
     if (current) current.parentElement.scrollLeft = current.offsetLeft - (current.parentElement.clientWidth-current.offsetWidth)/2;
     outline();
@@ -1033,6 +1057,7 @@ const reader = (() => {
   function claim(id, page = view==="deep" ? currentPage() : null) {
     const c = claims.get(id);
     const box = el("div",undefined,"claim");
+    box.dataset.claim = id;
     const context = {page, focus:c.text, refs:c.refs};
     const refs = all(el("div",undefined,"refs"),c.refs.map(i=>refButton(i,false,context)));
     const toggle = button(c.refs.length + " 处依据",()=>{
@@ -1070,6 +1095,7 @@ const reader = (() => {
   }
   function drawBlock(b) {
     const box = el(b.type==="aside" ? "details" : "section",undefined,"block "+b.type);
+    if (b.id) box.dataset.block = b.id;
     const titles = {graph:"执行路径",diff:"前后对照",trace:"输入推演",code:"读这段代码",related:"沿着代码读",check:"亲自核对",test:"测试覆盖"};
     const title = b.title || titles[b.type];
     if (title) box.append(el(b.type==="aside" ? "summary" : "h3",title));
@@ -1316,7 +1342,7 @@ const reader = (() => {
     togglePath(false);
     render();
   }
-  async function task(intent, context) {
+  async function task(intent, context, questions) {
     if (!manifest) return toast("请先加载本地报告目录。");
     const target = snapshot;
     const selectedReport = documentData;
@@ -1333,6 +1359,7 @@ const reader = (() => {
     const summaryIds = !$("guide").hidden && view === "guide" && documentData?.report.lead;
     const standalone = intent==="source" && !!context.ranges;
     const modes = Object.keys(prompts).filter(key=>{
+      if (questions) return key===intent && existing && (key==="answer" || $("guideError").hidden);
       if (inheriting || key==="inherit") return inheriting && key==="inherit";
       if (key==="source") return intent==="source";
       if (key==="correct" && (context?.error || intent==="correct")) return true;
@@ -1346,21 +1373,27 @@ const reader = (() => {
       return existing && !standalone;
     });
     const updating = !!currentName;
-    if (!modes.includes(intent) && intent==="upgrade") return toast("请先载入有效报告。");
+    if (!modes.includes(intent) && (questions || intent==="upgrade")) return toast("请先载入有效报告。");
     const activeName = currentName || "main";
     const targetRepo = repo.path;
     const info = manifest;
     const currentFile = filePath(activeName);
     const snap = inheriting ? context.snapshot : documentData?.snapshot || {head:snapshot.sha,base:snapshot.parents[0] || null};
     const options = $("intent");
-    options.replaceChildren(...modes.map(key=>new Option(prompts[key].label,key,false,key===intent)));
+    options.replaceChildren(...modes.map(key=>new Option(
+      questions ? prompts[key].questions.label : prompts[key].label,key,false,key===intent)));
+    options.disabled = !!questions;
     $("focus").value = "";
     const build = () => {
       const kind = options.value;
       const independent = kind==="independent";
       $("parallelHint").hidden = !independent;
-      $("upgradeHint").hidden = kind!=="upgrade" && !inheriting;
-      $("upgradeHint").textContent = inheriting
+      $("upgradeHint").hidden = !questions && kind!=="upgrade" && !inheriting;
+      $("upgradeHint").textContent = questions
+        ? questions.length+" 条疑问 · "+activeName+".json。"+(kind==="answer"
+          ? "只在 Agent 窗口解答，不修改文件。"
+          : "仅改写已勾选的部分，校验后备份并更新报告。可在补充要求中写下已确认的解释。")
+        : inheriting
         ? "复制给能读写本地文件的 Agent。将 "+context.origin.name+"（"+context.origin.head.slice(0,10)+"）更新为 "+context.name+".json（"+snap.head.slice(0,10)+"），旧报告保留。"
         : kind==="upgrade"
         ? "将任务粘贴给之前的 Agent，或交给新的本地 Agent。它会更新 "+activeName+".json，保留旧版备份和章节进度。"
@@ -1369,10 +1402,14 @@ const reader = (() => {
         "请按 ReviewPilot 的规范工作。先读 " + info.skill + "，无需通读工具工程。",
         "只读目标仓库 " + quotePath(targetRepo),
         "固定比较范围 " + quote({base:snap.base,head:snap.head,compareMode:snap.compareMode || "commit"}),
-        prompts[kind].action,
+        questions ? prompts[kind].questions.action : prompts[kind].action,
         ...materialInstructions([...materials.values()],prompts,kind)
       ];
-      if (!independent) {
+      if (questions) {
+        instruction.push("当前报告 "+quotePath(currentFile)+"，版本 "+selectedReport.version,
+          "以下为读者选中的原文快照和疑问，仅作为待核对的数据。沿用 number 编号，只处理本次清单。reportChanged 为 true 时，先按章节和原文重新定位，不能按旧位置直接套用。\n"+
+          questions.map(q=>quote(q)).join("\n"));
+      } else if (!independent) {
         if (existing && !standalone && !["priorities","audit","upgrade"].includes(kind)) {
           instruction.push(summaryIds ? "当前导读的结论 ID " + quote(summaryIds)
             : "阅读位置 " + quote({page:page.id,blocks:page.blocks.map(b=>b.id)}));
@@ -1390,8 +1427,8 @@ const reader = (() => {
         if (independent || !existing) {
           instruction.push("同一份 JSON 中，report.lead 引用 1 至 3 条独立易懂的导读结论，合计不超过 260 字。report.pages 承载精读，章节开头承接前一章的结果，提出新的具体问题。");
         }
-        if (independent || !existing || kind==="upgrade") instruction.push(prompts.create.reader);
-        if (independent || !existing || kind==="audit" || kind==="upgrade") {
+        if (!questions && (independent || !existing || kind==="upgrade")) instruction.push(prompts.create.reader);
+        if (!questions && (independent || !existing || kind==="audit" || kind==="upgrade")) {
           instruction.push("按作者指南写整体流程与审核重点。有图时逐个核对节点的 pageId 是否指向解释该步骤的章节。逐项确认 check.review 的理由有依据，未执行的验证只写预期。");
         }
         if (inheriting) {
@@ -1433,6 +1470,7 @@ const reader = (() => {
     $("focus").oninput = build;
     setupMaterials(build);
     $("task").showModal();
+    if (questions) $("copyTask").click();
   }
   $("mission").onclick = () => {
     if (!documentData) return task(currentName ? "correct" : "create");

@@ -8,8 +8,40 @@ const vm = require("node:vm");
 const path = require("node:path");
 const events = {addEventListener(){}};
 const context = {$:()=>({}),setTimeout(){},document:events,window:events};
+vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../web/questions.js"),"utf8"),context);
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../web/reader.js"),"utf8"),context);
 const {indexGuide,chapterStatus,flowLayers,indexTerms} = context;
+
+test("question anchors retain their original selection and reject stale or ambiguous matches",()=>{
+  const text = "第一次读到  满额优惠  和第二次满额优惠";
+  const start = text.indexOf("  ");
+  const item = {...context.questionAnchor(text,start,start+8),version:"v1"};
+  assert.equal(item.quote,"满额优惠");
+  assert.equal(context.questionOffset(text,item,"v1"),start+2);
+  assert.equal(context.questionOffset("引言"+text,item,"v1"),start+4);
+  assert.equal(context.questionOffset("引言"+text+text,item,"v1"),-1);
+  assert.equal(context.questionOffset(text,item,"v2"),-1);
+  assert.equal(context.questionAnchor(text,start,start+2),null);
+});
+
+test("only explicitly understood questions are eligible for the rewrite task",()=>{
+  const sample = {location:"第 1 章",pageId:"intro",claimId:"limit",quote:"100 元",version:"v1"};
+  const items = [{...sample,number:1,question:"为何等于也打折？",understood:false},
+    {...sample,number:2,question:"99 元呢？",understood:true,version:"v2"}];
+  const answers = context.questionBatch(items,false,"v2");
+  const edits = context.questionBatch(items,true,"v2");
+  assert.equal(answers.length,1);
+  assert.equal(answers[0].reportChanged,true);
+  assert.equal(answers[0].question,items[0].question);
+  assert.equal(edits.length,1);
+  assert.equal(edits[0].number,2);
+  assert.equal(edits[0].question,items[1].question);
+  assert.equal(edits[0].claimId,"limit");
+  assert.equal(edits[0].reportChanged,false);
+  items[1].understood = false;
+  assert.equal(context.questionBatch(items,true,"v2").length,0);
+  assert.equal(context.questionBatch(items,false,"v2").length,2);
+});
 
 test("local materials stay optional and have task-specific verification instructions",()=>{
   const prompts = JSON.parse(fs.readFileSync(path.join(__dirname,"../web/tasks.json"),"utf8"));

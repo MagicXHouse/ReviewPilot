@@ -1,0 +1,247 @@
+"use strict";
+
+// Keep the original passage even if the report is later replaced.
+function questionAnchor(text, start, end) {
+  const quote = text.slice(start,end).trim();
+  if (!quote) return null;
+  start = text.indexOf(quote,start);
+  const next = start+quote.length;
+  return {quote,start,before:text.slice(Math.max(0,start-32),start),after:text.slice(next,next+32)};
+}
+
+function questionOffset(text, item, version) {
+  if (item.version!==version) return -1;
+  const {start,before,quote,after} = item;
+  const context = before+quote+after;
+  if (start>=before.length && text.startsWith(context,start-before.length)) return start;
+  const index = text.indexOf(context);
+  return index<0 || index!==text.lastIndexOf(context) ? -1 : index+before.length;
+}
+
+function questionBatch(items, rewrite, version) {
+  return items.filter(q=>q.understood===rewrite).map(q=>({
+    number:q.number, location:q.location, pageId:q.pageId, blockId:q.blockId, claimId:q.claimId,
+    quote:q.quote, question:q.question, sourceVersion:q.version, reportChanged:q.version!==version
+  }));
+}
+
+const readingQuestions = (() => {
+  let key, version, items = [], current, pending, editing, jump, send, unsaved = false;
+  const panel = $("questionList"), editor = $("questionEditor"), picker = $("addQuestion");
+  const input = $("questionInput");
+
+  // Ignore controls. Inline glossary terms are buttons, but part of the sentence.
+  function indexText(root) {
+    const walker = document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
+    const spans = [];
+    let text = "", group;
+    for (let node=walker.nextNode(); node; node=walker.nextNode()) {
+      const parent = node.parentElement;
+      if (parent.closest("button:not(.term),a,.badge,.refs,[hidden],.improve,.pager")) continue;
+      const block = parent.closest("p,h2,h3,li,td,summary,pre") || parent;
+      if (group && group!==block) text += "\n";
+      group = block;
+      spans.push({node,start:text.length,end:text.length+node.length});
+      text += node.data;
+    }
+    return {text,spans};
+  }
+  function rangeFor(index,item) {
+    const start = questionOffset(index.text,item,version);
+    if (start<0) return null;
+    const end = start+item.quote.length;
+    const a = index.spans.find(s=>s.start<=start && start<s.end);
+    const b = index.spans.find(s=>s.start<end && end<=s.end);
+    if (!a || !b) return null;
+    const range = new Range();
+    range.setStart(a.node,start-a.start);
+    range.setEnd(b.node,end-b.start);
+    return range;
+  }
+  function sameView(q) {
+    return current && q.view===current.place.view && q.pageId===current.place.pageId &&
+      q.filter===current.place.filter;
+  }
+  function highlight() {
+    if (!globalThis.CSS?.highlights) return;
+    CSS.highlights.delete("reading-question");
+    const visible = items.filter(q=>sameView(q) && q.version===version);
+    if (!visible.length) return;
+    const index = indexText(current.root);
+    CSS.highlights.set("reading-question",new Highlight(...visible.map(q=>rangeFor(index,q)).filter(Boolean)));
+  }
+  function dismiss() {
+    picker.hidden = true;
+    pending = null;
+  }
+  function show(root,place) {
+    dismiss();
+    current = root ? {root,place} : null;
+    highlight();
+  }
+  function selection() {
+    dismiss();
+    if (!current || !key || document.querySelector("dialog[open]")) return;
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || sel.rangeCount!==1) return;
+    const range = sel.getRangeAt(0);
+    const {root,place} = current;
+    if (!root.contains(range.commonAncestorContainer) || root.closest("[hidden]")) return;
+    const index = indexText(root);
+    const nodes = index.spans.filter(s=>range.intersectsNode(s.node));
+    if (!nodes.length) return;
+    const first = nodes[0], last = nodes.at(-1);
+    const anchor = questionAnchor(index.text,
+      first.start+(range.startContainer===first.node ? range.startOffset : 0),
+      last.start+(range.endContainer===last.node ? range.endOffset : last.node.length));
+    const rect = range.getClientRects()[0];
+    if (!anchor || !rect) return;
+    const parent = first.node.parentElement;
+    pending = {...place,...anchor,version,understood:false,
+      claimId:parent.closest("[data-claim]")?.dataset.claim,
+      blockId:parent.closest("[data-block]")?.dataset.block};
+    picker.hidden = false;
+    picker.style.left = Math.max(8,Math.min(rect.left,innerWidth-picker.offsetWidth-8))+"px";
+    const above = rect.top-picker.offsetHeight-7;
+    picker.style.top = (above>6 ? above : Math.min(innerHeight-picker.offsetHeight-8,rect.bottom+7))+"px";
+  }
+  document.addEventListener("selectionchange",selection);
+  document.addEventListener("scroll",dismiss,true);
+  window.addEventListener("resize",dismiss);
+  picker.onmousedown = e=>e.preventDefault();
+  picker.onclick = ()=>{
+    if (!pending) return;
+    const selected = pending;
+    dismiss();
+    window.getSelection().removeAllRanges();
+    edit(selected);
+  };
+
+  function edit(item) {
+    editing = item;
+    $("questionEditTitle").textContent = item.question ? "编辑疑问" : "添加疑问";
+    $("questionLocation").textContent = item.location;
+    $("questionQuote").textContent = item.quote;
+    input.value = item.question || "";
+    input.oninput();
+    editor.showModal();
+    input.focus();
+  }
+  input.oninput = ()=>$("saveQuestion").disabled = !input.value.trim();
+  $("questionForm").onsubmit = e=>{
+    e.preventDefault();
+    if (!editing || !input.value.trim()) return;
+    if (!items.includes(editing)) {
+      editing.number = (items.at(-1)?.number || 0)+1;
+      items.push(editing);
+    }
+    editing.question = input.value.trim();
+    editor.close();
+    persist();
+    if (!panel.open) toast(unsaved ? "无法保存到本机，疑问仅在当前页保留" : "已添加到阅读疑问");
+  };
+  function persist(statusOnly = false) {
+    try { localStorage.setItem(key,JSON.stringify(items)); unsaved = false; }
+    catch { unsaved = true; }
+    if (statusOnly) updateActions();
+    else refresh();
+  }
+  function refresh() {
+    $("questionCount").textContent = items.length;
+    highlight();
+    if (panel.open) draw();
+  }
+  function link(label,action) {
+    const btn = el("button",label,"link");
+    btn.onclick = action;
+    return btn;
+  }
+  function locate(item) {
+    panel.close();
+    if (!jump(item) || !sameView(item)) return toast("当前报告中已找不到这个章节，原文快照仍保留在疑问中。");
+    const range = rangeFor(indexText(current.root),item);
+    if (!range) return toast("原文位置已变化，请对照疑问中的原文快照。");
+    const start = range.startContainer.parentElement;
+    for (let p=start;p && p!==current.root;p=p.parentElement) if (p.tagName==="DETAILS") p.open = true;
+    start.scrollIntoView({block:"center"});
+  }
+  function draw() {
+    const cards = $("questionCards");
+    cards.replaceChildren();
+    if (!items.length) cards.append(el("p","选中导读、精读或审核重点里的文字，点「添加疑问」。","questions-empty"));
+    for (const item of items) {
+      const card = el("section",undefined,"question-card");
+      card.append(link("#"+item.number+"　"+item.location,()=>locate(item)));
+      if (item.version!==version) card.append(el("small","报告已更新 · 以下为原文快照","old-quote"));
+      card.append(el("blockquote",item.quote),el("p",item.question));
+      const actions = el("div",undefined,"question-actions");
+      const label = el("label"), check = el("input");
+      check.type = "checkbox";
+      check.checked = item.understood;
+      check.onchange = ()=>{
+        item.understood = check.checked;
+        persist(true);
+      };
+      label.append(check,document.createTextNode("我已理解"));
+      const remove = link("删除",()=>{
+        if (remove.textContent==="删除") {
+          remove.textContent = "确认删除";
+          return;
+        }
+        items = items.filter(q=>q!==item);
+        persist();
+      });
+      remove.onblur = ()=>{ remove.textContent = "删除"; };
+      actions.append(label,link("编辑",()=>edit(item)),remove);
+      card.append(actions);
+      cards.append(card);
+    }
+    updateActions();
+  }
+  function updateActions() {
+    const understood = items.filter(q=>q.understood).length, waiting = items.length-understood;
+    $("askQuestions").textContent = "复制解答任务 · "+waiting;
+    $("rewriteQuestions").textContent = "复制改写任务 · "+understood;
+    $("askQuestions").disabled = !waiting;
+    $("rewriteQuestions").disabled = !understood || !$("guideError").hidden;
+    $("questionStatus").textContent = unsaved ? "无法保存到本机，刷新后可能丢失。" :
+      !$("guideError").hidden ? "当前报告校验失败，请先修复再改写。" : "";
+  }
+  $("questions").onclick = ()=>{
+    dismiss();
+    draw();
+    panel.showModal();
+  };
+  function batch(rewrite) {
+    const questions = questionBatch(items,rewrite,version);
+    if (!questions.length) return;
+    panel.close();
+    send(rewrite,questions);
+  }
+  $("askQuestions").onclick = ()=>batch(false);
+  $("rewriteQuestions").onclick = ()=>batch(true);
+  function bind(reportKey,reportVersion,label,onJump,onSend) {
+    $("questions").hidden = !reportKey;
+    if (key!==reportKey) {
+      panel.close();
+      editor.close();
+      editing = null;
+      key = reportKey;
+      unsaved = false;
+      items = [];
+      if (key) {
+        try {
+          const saved = JSON.parse(localStorage.getItem(key));
+          if (Array.isArray(saved)) items = saved;
+        } catch { unsaved = true; }
+      }
+    }
+    show(null);
+    version = reportVersion;
+    jump = onJump;
+    send = onSend;
+    $("questionReport").textContent = label || "";
+    refresh();
+  }
+  return {bind,show};
+})();

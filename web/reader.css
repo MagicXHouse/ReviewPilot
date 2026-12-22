@@ -339,3 +339,30 @@ progress::-webkit-progress-value { background:#3d64e9 }
   #audit { padding:0; scrollbar-gutter:auto }
   .source-actions { justify-content:flex-end }
 }
+
+/* Reading questions */
+::highlight(reading-question) { background:#ffe59a; color:#392c0a }
+#questions { color:#875109; font-weight:600; padding:3px 8px; background:#fff5da }
+#questionCount { font-variant-numeric:tabular-nums }
+#addQuestion { position:fixed; z-index:24; padding:8px 13px; font-size:13px; font-weight:600; color:#fff; background:#243959; box-shadow:0 4px 14px #1e375536 }
+#addQuestion:hover { background:#3454ac }
+#questionEditor { width:min(530px,94vw) }
+#questionLocation,#questionReport { color:#596b89; overflow-wrap:anywhere; margin:6px 0 14px }
+#questionQuote,.question-card blockquote { margin:10px 0; padding:8px 12px; background:#fff8e6; color:#66502d; border-left:3px solid #e8b43f; font-size:13px; line-height:1.65; white-space:pre-wrap; overflow-wrap:anywhere; max-height:20dvh; overflow:auto }
+#questionInput { display:block; width:100%; resize:vertical; font:inherit; padding:10px; border:1px solid #bdcbea; border-radius:7px }
+#questionList { margin:0 0 0 auto; width:min(490px,100vw); height:100dvh; max-height:100dvh; max-width:100vw; border-radius:14px 0 0 14px; padding:22px }
+#questionList[open] { display:flex; flex-direction:column }
+#questionList::backdrop { background:#17254440; backdrop-filter:none }
+#questionCards { flex:1; overflow:auto; min-height:0; padding-right:5px }
+.questions-empty { background:#f5f8ff; border-radius:10px; padding:18px }
+.question-card { padding:14px; border:1px solid var(--line); border-radius:10px; margin:0 0 12px }
+.question-card>button { text-align:left; white-space:normal; overflow-wrap:anywhere; font-weight:600 }
+.question-card .old-quote { display:block; margin-top:5px; color:#94590d }
+.question-card p { color:var(--ink); white-space:pre-wrap; overflow-wrap:anywhere; font-size:14px }
+.question-actions { display:flex; align-items:center; gap:14px; flex-wrap:wrap }
+.question-actions label { margin:0 auto 0 0; gap:6px; cursor:pointer }
+.question-actions input { width:16px; height:16px; margin:0; accent-color:var(--blue) }
+.question-card .question-actions button:last-child { color:#b33946 }
+.question-footer { padding-top:2px; border-top:1px solid var(--line) }
+.question-footer button { flex:1; padding:0 10px; font-size:13px }
+#questionStatus:not(:empty) { color:#b33946; font-size:13px; margin-top:10px }

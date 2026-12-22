@@ -2,8 +2,13 @@
 #reportBar { gap:8px 14px; padding:6px 0 }
 #reportBar .link { font-size:12px }
 #reportBar select { max-width:min(34%,295px) }
-#parallelTask { margin-left:auto }
-#reloadGuide { margin-left:0 }
+#reportMenu { position:relative }
+#reportMenu summary { cursor:pointer; padding:5px 0 5px 5px; color:#506282 }
+#reportMenu>div { position:absolute; z-index:16; right:0; top:100%; display:grid; padding:6px; border-radius:10px; background:#fff; border:1px solid var(--line); box-shadow:0 10px 25px #27355520 }
+#reportMenu button { margin:0; padding:8px 15px; justify-content:start; color:var(--ink) }
+#reportMenu button:hover { background:#eff4ff; text-decoration:none }
+#reportMenu #deleteGuide { border-top:1px solid var(--line); color:#b33946 }
+#questions { margin-left:auto }
 #deleteGuide { color:#b33946 }
 #deleteGuide:hover { text-decoration:underline }
 #deleteTarget { overflow-wrap:anywhere; color:var(--ink); font-weight:600 }

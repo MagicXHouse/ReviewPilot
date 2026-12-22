@@ -70,11 +70,17 @@ PAGE = obj(id=ID, title=text(100), question=text(350),
            blocks=many(dict(anyOf=SHAPES), 1, 8), **{"handoff?": text(160), "design?": DESIGN,
                                                     "context?": CONTEXT, "primer?": PRIMER})
 FILE_REVIEW = obj(path=text(700), priority=one("high", "medium", "low"), reason=text(300))
+READING_STEP = obj(pages=many(ID, 1, 80), bridge=text(160))
+BRIEF = obj(
+    plan=many(obj(label=text(24), claim=ID), 1, 3),
+    example=obj(input=text(160), claim=ID, **{"source?": text(100)}),
+    decisions=many(obj(question=text(90), claim=ID, suggestion=text(160),
+                       **{"page?": ID}), 0, 3))
 REPORT = obj(type=one("report"), title=text(160), lead=many(ID, 1, 10),
              claims=many(CLAIM, 1, 640), pages=many(PAGE, 1, 80),
              **{"background?": BACKGROUND, "glossary?": many(TERM, 1, 80), "revision?": REVISION},
-             **{"fileReviews?": many(FILE_REVIEW, 0, 5000)},
-             **{"readingPath?": many(obj(pages=many(ID, 1, 80), bridge=text(160)), 1, 6)},
+             **{"fileReviews?": many(FILE_REVIEW, 0, 5000), "readingPath?": many(READING_STEP, 1, 6),
+                "brief?": BRIEF},
              gaps=many(obj(target=ID, reason=text(), next=text()), 0))
 SCHEMA = obj(schemaVersion=one("1.0"),
              snapshot=obj(head=SHA, base=nullable(SHA),
@@ -145,6 +151,14 @@ def validate(data):
     sources = indexed(data["sources"], "sources")
     claims = indexed(report["claims"], "claims")
     pages = indexed(report["pages"], "pages")
+    if "readingPath" in report:
+        route = [pid for step in report["readingPath"] for pid in step["pages"]]
+        require(route == list(pages), "readingPath 要按精读顺序覆盖全部章节，每章恰好出现一次。")
+    if "readingPath" in report or "brief" in report:
+        intro = claims.get(report["lead"][0])
+        require(intro and intro["kind"] != "open" and len(intro["text"]) <= 260
+                and not any(c in intro["text"] for c in "\r\n"),
+                "lead 首项应引用一段有依据的提交概述，最多 260 字。")
     targets = {"root", *pages, *claims, *indexed(blocks, "blocks")}
     require(len(targets) == 1 + len(pages) + len(claims) + len(blocks),
             "章节、结论、内容块不可共用 ID 或使用 root。")
@@ -170,11 +184,16 @@ def validate(data):
             require(c["refs"], f"{cid} 没有引用依据。")
     for ref in report["lead"]:
         claim(ref, "lead")
+    if "brief" in report:
+        brief = report["brief"]
+        for item in [*brief["plan"], brief["example"], *brief["decisions"]]:
+            ref = item["claim"]
+            claim(ref, "brief")
+            require(claims[ref]["kind"] != "open" and len(claims[ref]["text"]) <= 180,
+                    f"brief 引用的 {ref} 需有依据并且不超过 180 字，细节留在精读。")
+            require("page" not in item or item["page"] in pages, "brief 的查证入口应指向现有章节。")
     if "background" in report:
         require(claims[report["lead"][0]]["kind"] != "open", "背景后应给出有依据的概述。")
-    if "readingPath" in report:
-        order = [key for group in report["readingPath"] for key in group["pages"]]
-        require(order == list(pages), "请同步更新 readingPath 的章节引用。")
     if "revision" in report:
         rev = report["revision"]
         require(rev["head"] != data["snapshot"]["head"], "继承来源不能是当前提交。")

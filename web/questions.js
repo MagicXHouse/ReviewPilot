@@ -25,9 +25,15 @@ function questionBatch(items, rewrite, version) {
   }));
 }
 
+function remainingQuestions(items, receipt) {
+  if (!receipt?.batch || !Array.isArray(receipt.numbers)) return items;
+  return items.filter(q=>!q.understood || q.batch!==receipt.batch ||
+    q.batchVersion!==receipt.source || !receipt.numbers.includes(q.number));
+}
+
 const readingQuestions = (() => {
   let key, version, items = [], current, pending, editing, jump, send, unsaved = false;
-  const panel = $("questionList"), editor = $("questionEditor"), picker = $("addQuestion");
+  const panel = $("questionList"), editor = $("questionEditor"), picker = $("textActions");
   const input = $("questionInput");
 
   // Ignore controls. Inline glossary terms are buttons, but part of the sentence.
@@ -37,7 +43,7 @@ const readingQuestions = (() => {
     let text = "", group;
     for (let node=walker.nextNode(); node; node=walker.nextNode()) {
       const parent = node.parentElement;
-      if (parent.closest("button:not(.term),a,.badge,.refs,[hidden],.improve,.pager")) continue;
+      if (parent.closest("button:not(.term),a,.badge,.refs,[hidden],.improve,.pager,.edition-bar")) continue;
       const block = parent.closest("p,h2,h3,li,td,summary,pre") || parent;
       if (group && group!==block) text += "\n";
       group = block;
@@ -74,9 +80,9 @@ const readingQuestions = (() => {
     picker.hidden = true;
     pending = null;
   }
-  function show(root,place) {
+  function show(root,place,matchEdit) {
     dismiss();
-    current = root ? {root,place} : null;
+    current = root ? {root,place,matchEdit} : null;
     highlight();
   }
   function selection() {
@@ -100,16 +106,23 @@ const readingQuestions = (() => {
     pending = {...place,...anchor,version,understood:false,
       claimId:parent.closest("[data-claim]")?.dataset.claim,
       blockId:parent.closest("[data-block]")?.dataset.block};
+    const editPassage = !parent.closest("pre,code") && current.matchEdit?.(pending);
+    $("editSelection").hidden = !editPassage;
+    $("editSelection").onclick = ()=>{
+      dismiss();
+      window.getSelection().removeAllRanges();
+      editPassage();
+    };
     picker.hidden = false;
     picker.style.left = Math.max(8,Math.min(rect.left,innerWidth-picker.offsetWidth-8))+"px";
     const above = rect.top-picker.offsetHeight-7;
-    picker.style.top = (above>6 ? above : Math.min(innerHeight-picker.offsetHeight-8,rect.bottom+7))+"px";
+    picker.style.top = Math.max(8,Math.min(innerHeight-picker.offsetHeight-8,above>6 ? above : rect.bottom+7))+"px";
   }
   document.addEventListener("selectionchange",selection);
   document.addEventListener("scroll",dismiss,true);
   window.addEventListener("resize",dismiss);
   picker.onmousedown = e=>e.preventDefault();
-  picker.onclick = ()=>{
+  $("addQuestion").onclick = ()=>{
     if (!pending) return;
     const selected = pending;
     dismiss();
@@ -135,6 +148,7 @@ const readingQuestions = (() => {
       editing.number = (items.at(-1)?.number || 0)+1;
       items.push(editing);
     }
+    if (editing.question!==input.value.trim()) delete editing.batch;
     editing.question = input.value.trim();
     editor.close();
     persist();
@@ -168,7 +182,7 @@ const readingQuestions = (() => {
   function draw() {
     const cards = $("questionCards");
     cards.replaceChildren();
-    if (!items.length) cards.append(el("p","选中导读、精读或审核重点里的文字，点「添加疑问」。","questions-empty"));
+    if (!items.length) cards.append(el("p","选中导读、精读或核查清单里的文字，点「添加疑问」。","questions-empty"));
     for (const item of items) {
       const card = el("section",undefined,"question-card");
       card.append(link("#"+item.number+"　"+item.location,()=>locate(item)));
@@ -179,6 +193,7 @@ const readingQuestions = (() => {
       check.type = "checkbox";
       check.checked = item.understood;
       check.onchange = ()=>{
+        delete item.batch;
         item.understood = check.checked;
         persist(true);
       };
@@ -204,6 +219,7 @@ const readingQuestions = (() => {
     $("rewriteQuestions").textContent = "复制改写任务 · "+understood;
     $("askQuestions").disabled = !waiting;
     $("rewriteQuestions").disabled = !understood || !$("guideError").hidden;
+    $("clearUnderstood").hidden = !understood;
     $("questionStatus").textContent = unsaved ? "无法保存到本机，刷新后可能丢失。" :
       !$("guideError").hidden ? "当前报告校验失败，请先修复再改写。" : "";
   }
@@ -216,11 +232,25 @@ const readingQuestions = (() => {
     const questions = questionBatch(items,rewrite,version);
     if (!questions.length) return;
     panel.close();
-    send(rewrite,questions);
+    let batchId;
+    if (rewrite) {
+      batchId = crypto.randomUUID().replaceAll("-","");
+      for (const q of items) {
+        if (q.understood) Object.assign(q,{batch:batchId,batchVersion:version});
+      }
+      persist();
+    }
+    send(rewrite,questions,batchId);
   }
   $("askQuestions").onclick = ()=>batch(false);
   $("rewriteQuestions").onclick = ()=>batch(true);
-  function bind(reportKey,reportVersion,label,onJump,onSend) {
+  $("clearUnderstood").onclick = ()=>{
+    const count = items.filter(q=>q.understood).length;
+    if (!count || !confirm("删除已勾选的 "+count+" 条疑问？未勾选的会保留。此操作无法撤销。")) return;
+    items = items.filter(q=>!q.understood);
+    persist();
+  };
+  function bind(reportKey,reportVersion,label,onJump,onSend,receipt) {
     $("questions").hidden = !reportKey;
     if (key!==reportKey) {
       panel.close();
@@ -241,6 +271,21 @@ const readingQuestions = (() => {
     jump = onJump;
     send = onSend;
     $("questionReport").textContent = label || "";
+    if (key && receipt && !unsaved) {
+      // Another tab might have edited, unchecked or added a question while the Agent was working.
+      try {
+        const saved = JSON.parse(localStorage.getItem(key));
+        if (Array.isArray(saved)) items = saved;
+      } catch { unsaved = true; }
+      const remaining = remainingQuestions(items,receipt);
+      if (!unsaved && remaining.length<items.length) {
+        const count = items.length-remaining.length;
+        items = remaining;
+        persist();
+        toast(unsaved ? "疑问清理未保存" : "已移除 "+count+" 条改写完成的疑问");
+        return true;
+      }
+    }
     refresh();
   }
   return {bind,show};

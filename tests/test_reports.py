@@ -25,6 +25,54 @@ class ContractTests(unittest.TestCase):
         protocol.validate(sample())
         self.assertEqual(json.loads(json.dumps(protocol.SCHEMA)), protocol.SCHEMA)
 
+    def test_reading_path_matches_the_complete_chapter_order(self):
+        doc = sample()
+        body = doc["report"]
+        check = body["pages"][0]["blocks"].pop()
+        body["pages"].append(dict(id="test", kind="risk", title="验证",
+                                  question="门槛以外会变化吗？", blocks=[check]))
+        for order in (["threshold"], ["test", "threshold"], ["threshold", "threshold"],
+                      ["threshold", "other"]):
+            body["readingPath"][0]["pages"] = order
+            with self.subTest(order=order), self.assertRaisesRegex(ReviewError, "readingPath"):
+                protocol.validate(doc)
+        body["readingPath"].append(dict(pages=["test"], bridge="再验证前后边界。"))
+        body["readingPath"][0]["pages"] = ["threshold"]
+        protocol.validate(doc)
+        body["claims"][0]["text"] = "分段\n摘要"
+        with self.assertRaisesRegex(ReviewError, "概述"):
+            protocol.validate(doc)
+        del body["readingPath"], body["brief"]  # Existing reports need no migration.
+        protocol.validate(doc)
+
+    def test_brief_separates_product_decisions_from_optional_checks(self):
+        doc = sample()
+        body = doc["report"]
+        brief = body["brief"]
+        decision = brief["decisions"].pop()
+        protocol.validate(doc)  # Technical checks can exist without a product decision.
+        for field, value in (("claim", "unknown"), ("page", "missing"), ("suggestion", " ")):
+            brief["decisions"] = [{**decision, field: value}]
+            with self.subTest(field=field), self.assertRaisesRegex(ReviewError, "brief"):
+                protocol.validate(doc)
+        brief["decisions"] = [decision] * 4
+        with self.assertRaisesRegex(ReviewError, "brief"):
+            protocol.validate(doc)
+        brief["decisions"] = []
+        for item in [brief["plan"][0], brief["example"]]:
+            old = item["claim"]
+            item["claim"] = "bad"
+            with self.assertRaisesRegex(ReviewError, "brief"):
+                protocol.validate(doc)
+            item["claim"] = old
+        body["claims"][-1]["text"] = "长" * 181
+        with self.assertRaisesRegex(ReviewError, "brief"):
+            protocol.validate(doc)
+        body["claims"][-1].update(kind="open", text="未确认")
+        body["gaps"].append(dict(target="orders", reason="缺证据", next="核实"))
+        with self.assertRaisesRegex(ReviewError, "brief"):
+            protocol.validate(doc)
+
     def test_reject_broken_references_and_unsafe_content_types(self):
         invalid = []
         for field, value in (("lead", ["missing"]), ("pages", []), ("gaps", [
@@ -201,6 +249,45 @@ class ReaderTests(unittest.TestCase):
         with self.assertRaisesRegex(ReviewError, "变化"):
             report.make_draft(other, version)
         self.assertEqual(report.load_report(self.repo, self.sha, "other")["report"]["title"], "新模板")
+
+    def test_rewrite_receipt_requires_changed_published_version(self):
+        self.write(self.doc)
+        version = self.read()["version"]
+        draft = report.make_draft(self.output, version)
+        batch = "a" * 32
+        for value in [batch + ":1,3", batch + ":NUMBERS", "../:1"]:
+            with self.assertRaises(ReviewError):
+                report.apply_draft(self.repo, self.sha, "main", draft, resolved=value)
+        self.assertNotIn("resolved", self.read())
+        self.doc["report"]["pages"][0]["question"] = "刚好满额会怎样？"
+        draft.write_text(json.dumps(self.doc), encoding="utf-8")
+        report.apply_draft(self.repo, self.sha, "main", draft, resolved=batch + ":1,3")
+        self.assertEqual(self.read()["resolved"], dict(batch=batch, source=version, numbers=[1, 3]))
+        self.doc["report"]["title"] = "其他修改"
+        self.write(self.doc)
+        self.assertNotIn("resolved", self.read())
+
+    def test_personal_draft_is_bound_to_ticket_and_cannot_replace_original(self):
+        self.write(self.doc)
+        version = self.read()["version"]
+        ticket = "c" * 32
+        query = dict(path=str(self.repo), sha=self.sha, name="main", ticket=ticket, version=version)
+        self.assertEqual(app.handle("/api/guide/personal", query, ""), {})
+        with self.assertRaises(ReviewError):
+            app.handle("/api/guide/personal", dict(query, ticket="../wrong"), "")
+        draft = report.make_draft(self.output, version, personal=ticket)
+        self.doc["report"]["pages"][0]["question"] = "100 元打折吗？"
+        draft.write_text(json.dumps(self.doc), encoding="utf-8")
+        for wrong in [None, "d" * 32]:
+            with self.assertRaises(ReviewError):
+                report.apply_draft(self.repo, self.sha, "main", draft, personal=wrong)
+        report.apply_draft(self.repo, self.sha, "main", draft, personal=ticket)
+        self.assertEqual(self.read()["version"], version)
+        self.assertEqual(app.handle("/api/guide/personal", query, "")["report"], self.doc["report"])
+        self.assertEqual(len(report.listing(self.repo, self.sha)["entries"]), 1)
+        self.write(self.doc)
+        with self.assertRaises(ReviewError):
+            app.handle("/api/guide/personal", query, "")
 
     def test_bad_draft_keeps_original_and_can_be_fixed(self):
         self.write(self.doc)

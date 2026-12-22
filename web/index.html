@@ -10,6 +10,7 @@
   <script defer src="/app.js"></script>
   <script defer src="/summaries.js"></script>
   <script defer src="/questions.js"></script>
+  <script defer src="/personal.js"></script>
   <script defer src="/reader.js"></script>
   <script defer src="/lookup.js"></script>
   <script defer src="/files.js"></script>
@@ -66,7 +67,7 @@
       <section id="empty" class="empty">
         <div class="empty-mark"><i data-icon="branch"></i></div>
         <h1>从一次提交开始</h1>
-        <p>选择本地 Git 仓库和提交，把任务交给你常用的 Agent。<br>报告写入后，沿着问题、流程图和真实源码逐步阅读。</p>
+        <p>选择本地 Git 仓库和提交，把任务交给你常用的 Agent。<br>先看提交目的、方案和需要你决定的事。想查证时再展开精读。</p>
         <button class="primary" id="start"><i data-icon="folder"></i>选择项目目录</button>
         <small>浏览提交时，代码保留在本机。</small>
       </section>
@@ -84,10 +85,10 @@
         <div class="actions">
           <nav aria-label="查看内容">
             <button id="guideTab" aria-pressed="true"><i data-icon="book"></i>导读</button>
-            <button id="auditTab" aria-pressed="false" hidden><i data-icon="shield"></i>审核重点</button>
             <button id="deepTab" aria-pressed="false"><i data-icon="branch"></i>精读</button>
+            <button id="auditTab" aria-pressed="false" hidden><i data-icon="shield"></i>核查清单</button>
             <button id="diffTab" aria-pressed="false"><i data-icon="diff"></i>提交差异</button>
-            <button id="aiTab" aria-pressed="false"><i data-icon="spark"></i>懒人检视</button>
+            <button id="aiTab" aria-pressed="false"><i data-icon="spark"></i>AI 摘要</button>
           </nav>
           <button class="primary" id="mission"><i data-icon="copy"></i>交给 Agent</button>
           <button class="primary" id="explain"><i data-icon="spark"></i><span id="runLabel">生成摘要</span></button>
@@ -96,24 +97,29 @@
             <span id="reportCount" hidden></span>
             <select id="reportNames" aria-label="切换报告" hidden></select>
             <span id="reportState" role="status"></span>
-            <button id="terms" class="link" hidden>术语表</button>
             <button id="questions" class="link" hidden title="选中报告中的文字，记下没读懂的地方">阅读疑问 <span id="questionCount">0</span></button>
             <button id="upgrade" class="link" hidden>AI 修改当前报告</button>
-            <button id="inherit" class="link" hidden>继承旧报告</button>
-            <button id="parallelTask" class="link" title="复制同一份任务，交给多个 Agent 同时生成报告">＋ 并行评审</button>
-            <button id="reloadGuide" class="link"><i data-icon="refresh"></i>刷新</button>
-            <button id="deleteGuide" class="link" hidden>删除报告</button>
+            <details id="reportMenu">
+              <summary>更多操作</summary>
+              <div>
+                <button id="terms" class="link" hidden>术语表</button>
+                <button id="inherit" class="link" hidden>继承旧报告</button>
+                <button id="parallelTask" class="link" title="复制同一份任务，交给多个 Agent 同时生成报告">并行评审</button>
+                <button id="reloadGuide" class="link">刷新报告</button>
+                <button id="deleteGuide" class="link" hidden>删除报告</button>
+              </div>
+            </details>
         </div>
         <div id="guideError" role="alert" hidden></div>
         <section id="guide" hidden>
           <article id="summary" aria-label="提交导读" tabindex="0" hidden></article>
-          <article id="audit" aria-label="审核重点" tabindex="0" hidden></article>
+          <article id="audit" aria-label="核查清单" tabindex="0" hidden></article>
           <div id="paper" tabindex="0"></div>
         </section>
         <div class="scope">
           <div class="scope-text"><i data-icon="shield"></i><span id="scopeLabel"></span><button id="payload" class="link">查看发送内容</button>
             <div id="diffTools" class="lookup-tools" hidden>
-              <button class="link" id="syntaxDiff">查语法</button><button class="link" id="contextDiff">查背景</button>
+              <button class="link" id="contextDiff">代码速查</button>
               <button id="askDiff" class="link">交给 Agent</button>
             </div>
           </div>
@@ -164,7 +170,7 @@
     <div id="origin"></div>
     <div id="sourceText" tabindex="0"></div>
     <div class="source-actions"><span id="lineHint"></span>
-      <div class="lookup-tools"><button class="link" id="syntaxSource">查语法</button><button class="link" id="contextSource">查背景</button><button id="askLines" class="link">交给 Agent</button></div>
+      <div class="lookup-tools"><button class="link" id="contextSource">代码速查</button><button id="askLines" class="link">交给 Agent</button></div>
     </div>
   </dialog>
   <dialog id="lookup" aria-labelledby="lookupTitle">
@@ -192,7 +198,10 @@
     <h2 id="dictionaryTitle">本报告的术语<button class="icon" data-close aria-label="关闭"><i data-icon="close"></i></button></h2>
     <div id="definitions"></div>
   </dialog>
-  <button id="addQuestion" hidden>＋ 添加疑问</button>
+  <div id="textActions" hidden>
+    <button id="addQuestion">＋ 添加疑问</button>
+    <button id="editSelection" hidden>编辑这段</button>
+  </div>
   <dialog id="questionEditor" aria-labelledby="questionEditTitle">
     <form id="questionForm">
       <h2 id="questionEditTitle">添加疑问</h2>
@@ -212,11 +221,28 @@
     <div id="questionCards"></div>
     <div class="question-footer">
       <div id="questionStatus" role="status"></div>
-      <p>未勾选的交给 Agent 解答。勾选「我已理解」后，才会加入改写任务。</p>
+      <p>勾选「我已理解」后可交给 Agent 改写。写回成功的疑问会自动移除，跳过的继续保留。</p>
       <div class="question-actions">
         <button class="primary" id="askQuestions">复制解答任务</button>
         <button class="secondary" id="rewriteQuestions">复制改写任务</button>
       </div>
+      <button class="link" id="clearUnderstood" hidden>清理已理解的疑问</button>
+    </div>
+  </dialog>
+  <dialog id="pageEditor" aria-labelledby="editorTitle">
+    <h2 id="editorTitle">编辑本章</h2>
+    <p>只在本浏览器保存。可以删去多余的句子、补例子或清空整段。原报告和源码依据保留。</p>
+    <div class="edit-tools">
+      <button class="link" id="changedOnly" aria-pressed="false">只看改动</button>
+      <span id="editCount" role="status"></span>
+      <button class="link" id="copyEdits" title="复制本报告中你亲手修改的原文和改后文字，便于以后优化提示词">复制手改对照</button>
+      <button class="link" id="restorePage">恢复本页原文</button>
+    </div>
+    <div id="editFields"></div>
+    <div class="edit-tools edit-footer">
+      <button id="adaptPages" class="link">按我的改法调整未读章节</button>
+      <button id="cancelEdit" class="secondary">取消</button>
+      <button id="savePage" class="primary">保存我的版本</button>
     </div>
   </dialog>
   <dialog id="task" aria-labelledby="taskTitle">

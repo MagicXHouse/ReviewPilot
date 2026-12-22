@@ -165,7 +165,34 @@ def read_bytes(target):
 
 def load_report(path, head, name):
     root = repository(str(path))
-    return verify_report(root, head, read_bytes(location(root, head, name)))
+    target = location(root, head, name)
+    data = verify_report(root, head, read_bytes(target))
+    # Only a validated, published version can acknowledge a question batch.
+    receipt = target.parent / ".history" / f"{name}.{data['version']}.resolved"
+    if receipt.resolve() == receipt and receipt.is_file():
+        with suppress(ReviewError, ValueError):
+            data["resolved"] = json.loads(read_bytes(receipt))
+    return data
+
+
+def personal_path(target, version, ticket):
+    require(re.fullmatch(r"[a-f0-9]{64}", version) and re.fullmatch(r"[a-f0-9]{32}", ticket),
+            "个人改写任务标识无效。")
+    result = target.parent / ".history" / f"{target.stem}.{version}.{ticket}.personal"
+    require(result.resolve() == result, "个人改写结果不能使用链接。")
+    return result
+
+
+def personal_result(path, head, name, version, ticket):
+    target = location(repository(path), head, name)
+    result = personal_path(target, version, ticket)
+    if not result.is_file():
+        return {}
+    require(hashlib.sha256(read_bytes(target)).hexdigest() == version, "原报告已更新，请重新生成改写任务。")
+    # The reader imports only supported text fields in still-unread chapters.
+    data = json.loads(read_bytes(result))
+    validate(data)
+    return {"report": data["report"]}
 
 
 def verify_report(root, head, raw):
@@ -199,20 +226,25 @@ def verify_report(root, head, raw):
                 version=hashlib.sha256(raw).hexdigest())
 
 
-def make_draft(target, expected):
+def make_draft(target, expected, *, personal=None):
     raw = read_bytes(target)
     require(hashlib.sha256(raw).hexdigest() == expected, "当前报告已变化，请重新复制修改任务。")
     # Drafts are not .json files and never enter the reader's live report list.
-    with tempfile.NamedTemporaryFile(dir=target.parent, prefix=f".{target.stem}.{expected}.",
+    prefix = f".{target.stem}.{expected}."
+    if personal is not None:
+        personal_path(target, expected, personal)
+        prefix += f"personal-{personal}."
+    with tempfile.NamedTemporaryFile(dir=target.parent, prefix=prefix,
                                      suffix=".draft", delete=False) as draft:
         draft.write(raw)
     return Path(draft.name)
 
 
-def apply_draft(root, head, name, draft):
+def apply_draft(root, head, name, draft, *, resolved=None, personal=None):
     target = location(root, head, name)
     draft = Path(draft).absolute()
-    match = re.fullmatch(rf"\.{re.escape(name)}\.([0-9a-f]{{64}})\.[\w-]+\.draft", draft.name)
+    purpose = "" if personal is None else rf"personal-{re.escape(personal)}\."
+    match = re.fullmatch(rf"\.{re.escape(name)}\.([0-9a-f]{{64}})\.{purpose}[\w-]+\.draft", draft.name)
     require(match and draft.parent == target.parent and draft.resolve() == draft and draft.is_file(),
             "请使用当前报告的 --draft 命令返回的草稿路径。")
     expected = match.group(1)
@@ -222,6 +254,12 @@ def apply_draft(root, head, name, draft):
     require(hashlib.sha256(original).hexdigest() == expected, "报告已被修改，未覆盖。")
     old = verify_report(root, head, original)
     require(old["snapshot"] == data["snapshot"], "草稿不能改变原报告的比较范围。")
+    if resolved is not None:
+        require(re.fullmatch(r"[a-f0-9]{32}:[1-9]\d{0,8}(,[1-9]\d{0,8})*", resolved),
+                "请在批次号后填写实际改写的疑问编号，多个编号用英文逗号分隔。")
+        require(old["report"] != data["report"], "正文未改动，不能清理疑问。")
+        batch_id, numbers = resolved.split(":")
+        receipt = dict(batch=batch_id, numbers=[int(n) for n in numbers.split(",")], source=expected)
     original_revision = old["report"].get("revision", {})
     revision_info = data["report"].get("revision", {})
     for key in ("head", "name", "version", "files", "affected"):
@@ -233,6 +271,10 @@ def apply_draft(root, head, name, draft):
             "草稿遗漏了已有的文件评级。")
     history = target.parent / ".history"
     require(history.resolve() == history, "备份目录不能是链接。")
+    if personal is not None:
+        result = personal_path(target, expected, personal)
+        require(old["sources"] == data["sources"] and old["report"].get("fileReviews") ==
+                data["report"].get("fileReviews"), "个人改写不能改动源码引用或文件评级。")
     history.mkdir(exist_ok=True)
     # Serialize competing upgrades. Publish only the exact bytes we verified.
     lock = history / (name + ".lock")
@@ -241,16 +283,26 @@ def apply_draft(root, head, name, draft):
     except FileExistsError:
         raise ReviewError("该报告正在更新，请稍后重试。") from None
     try:
-        backup = history / f"{name}.{secrets.token_hex(8)}.json"
-        with backup.open("xb") as fp:
-            fp.write(original)
+        if personal is None:
+            backup = history / f"{name}.{secrets.token_hex(8)}.json"
+            with backup.open("xb") as fp:
+                fp.write(original)
         pending = tempfile.NamedTemporaryFile(dir=target.parent, delete=False)
         temp = Path(pending.name)
         try:
             with pending:
                 pending.write(raw)
             require(read_bytes(target) == original, "报告已被修改，未覆盖。")
-            temp.replace(target)
+            if personal is not None:
+                # Private result for the requesting browser. Never replace the source report.
+                require(not result.exists(), "个人改写任务已完成，请重新复制任务。")
+                temp.replace(result)
+            else:
+                if resolved is not None:
+                    path = history / f"{name}.{data['version']}.resolved"
+                    require(path.resolve() == path, "疑问回执不能使用链接。")
+                    path.write_text(json.dumps(receipt), encoding="utf-8")
+                temp.replace(target)
         finally:
             temp.unlink(missing_ok=True)
     finally:
@@ -259,7 +311,7 @@ def apply_draft(root, head, name, draft):
     with suppress(OSError, ReviewError):
         if read_bytes(draft) == raw:
             draft.unlink()
-    return backup
+    return result if personal is not None else backup
 
 
 def main():
@@ -273,6 +325,9 @@ def main():
     mode.add_argument("--prepare", action="store_true", help="建立输出目录并打印目标路径")
     mode.add_argument("--draft", metavar="VERSION", help="按页面版本创建当前报告的修改草稿")
     mode.add_argument("--apply", metavar="DRAFT", help="校验草稿，备份并更新当前报告")
+    result = parser.add_mutually_exclusive_group()
+    result.add_argument("--resolved", metavar="BATCH:NUMBERS", help="仅清理本次成功改写的疑问")
+    result.add_argument("--personal", metavar="TICKET", help="生成个人阅读版，保留原报告")
     parser.add_argument("--schema", action="store_true", help="输出完整 JSON Schema")
     args = parser.parse_args()
     if args.schema:
@@ -280,6 +335,10 @@ def main():
         return
     if not args.repo or not args.head:
         parser.error("需要 --repo 和 --head")
+    if args.resolved is not None and args.apply is None:
+        parser.error("--resolved 只能配合 --apply 使用")
+    if args.personal is not None and args.draft is None and args.apply is None:
+        parser.error("--personal 只能配合 --draft 或 --apply 使用")
     if args.new is not None and (args.draft is not None or args.apply is not None):
         parser.error("修改报告请指定 --name，不能使用 --new")
     try:
@@ -290,11 +349,14 @@ def main():
             return
         target = location(root, head, args.name)
         if args.draft is not None:
-            print(make_draft(target, args.draft))
+            print(make_draft(target, args.draft, personal=args.personal))
             return
         if args.apply is not None:
-            backup = apply_draft(root, head, args.name, args.apply)
-            print(f"已更新 {target}，旧版备份在 {backup}")
+            result = apply_draft(root, head, args.name, args.apply, resolved=args.resolved, personal=args.personal)
+            if args.personal is not None:
+                print(f"个人改写已就绪 {result}，原报告未改动。")
+            else:
+                print(f"已更新 {target}，旧版备份在 {result}")
             return
         if args.prepare:
             target.parent.mkdir(parents=True, exist_ok=True)

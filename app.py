@@ -21,6 +21,7 @@ ASSETS = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascri
           "/lookup.js": ("lookup.js", "text/javascript"),
           "/summaries.js": ("summaries.js", "text/javascript"),
           "/questions.js": ("questions.js", "text/javascript"),
+          "/personal.js": ("personal.js", "text/javascript"),
           "/files.js": ("files.js", "text/javascript"), "/files.css": ("files.css", "text/css"),
           "/tasks.json": ("tasks.json", "application/json")}
 
@@ -98,6 +99,9 @@ def handle(route, data, initial):
         return summaries.delete(field("path"), field("sha"), field("id"), field("stamp"))
     if route == "/api/guide":
         return report.load_report(field("path"), field("sha"), field("name"))
+    if route == "/api/guide/personal":
+        return report.personal_result(field("path"), field("sha"), field("name"),
+                                      field("version"), field("ticket"))
     if route == "/api/guide/delete-permanently":
         return report.delete(field("path"), field("sha"), field("name"), field("stamp"))
     if route == "/api/history":

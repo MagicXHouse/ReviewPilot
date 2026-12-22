@@ -7,8 +7,9 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const path = require("node:path");
 const events = {addEventListener(){}};
-const context = {$:()=>({}),setTimeout(){},document:events,window:events};
+const context = {$:()=>({}),setTimeout(){},document:events,window:events,structuredClone};
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../web/questions.js"),"utf8"),context);
+vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../web/personal.js"),"utf8"),context);
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../web/reader.js"),"utf8"),context);
 const {indexGuide,chapterStatus,flowLayers,indexTerms} = context;
 
@@ -41,6 +42,93 @@ test("only explicitly understood questions are eligible for the rewrite task",()
   items[1].understood = false;
   assert.equal(context.questionBatch(items,true,"v2").length,0);
   assert.equal(context.questionBatch(items,false,"v2").length,2);
+});
+
+test("a publication clears only matching, still-understood questions from the exact batch",()=>{
+  const q = {batch:"task",batchVersion:"v1",understood:true};
+  const list = [q,{...q,understood:false},{...q,batch:"older"},{...q,batchVersion:"other"},
+    {...q,batch:undefined},q].map((item,i)=>({...item,number:i+1}));
+  assert.equal(context.remainingQuestions(list,undefined),list);
+  const receipt = {batch:"task",source:"v1",numbers:[1,2,3,4,5]};
+  const kept = context.remainingQuestions(list,receipt);
+  assert.deepEqual(kept.map(q=>q.number),[2,3,4,5,6]);
+  assert.deepEqual(context.remainingQuestions(kept,receipt),kept);
+});
+
+test("editing leaves the source intact, including shared claims and stale paragraphs",()=>{
+  const report = JSON.parse(fs.readFileSync(path.join(__dirname,"../skills/reviewpilot/references/minimal.json"))).report;
+  const p = report.pages[0];
+  const original = structuredClone(report);
+  const edits = [{pageId:p.id,id:"question",before:p.question,after:"更短"},
+    {pageId:p.id,id:"claim/boundary/text",before:report.claims[0].text,after:""},
+    {pageId:p.id,id:"role",before:"旧文",after:"不可覆盖"},
+    {pageId:"",id:"note",before:"",after:"补充"}];
+  const sheet = context.readingSheet(report,p.id,edits);
+  assert.equal(sheet.page.question,"更短");
+  assert.equal(sheet.claims.get("boundary").text,"");
+  assert.equal(sheet.conflicts.length,1);
+  assert.equal(sheet.page.context.role,p.context.role);
+  const intro = context.readingSheet(report,"",edits);
+  assert.equal(intro.page.note,"补充");
+  assert.equal(intro.claims.get("boundary").text,report.claims[0].text);
+  assert.deepEqual(report,original);
+});
+
+test("selected text edits a unique matching field and never guesses between repeated words",()=>{
+  const report = {claims:[{id:"reason",text:"这条规则何时生效？"}],
+    pages:[{id:"one",title:"规则",question:"谁能领取？",blocks:[{id:"b",type:"explain",items:["reason"]}]}]};
+  const {fields} = context.readingSheet(report,"one");
+  assert.equal(context.selectedField(fields,{quote:"领取"}),"question");
+  assert.equal(context.selectedField(fields,{quote:"规则"}),null);
+  assert.equal(context.selectedField(fields,{quote:"规则",claimId:"reason"}),"claim/reason/text");
+  assert.equal(context.selectedField(fields,{quote:"领取",claimId:"reason"}),null);
+});
+
+test("personal examples exclude AI edits and only still-unread, unedited chapters receive them",()=>{
+  const pages = ["a","b","c","d","e","f"].map(id=>({id,title:id,question:"长句",blocks:[]}));
+  const report = {pages,claims:[]};
+  const hand = {pageId:"a",id:"question",before:"长句",after:"短句",by:"user"};
+  const edits = [hand,{...hand,pageId:"b",by:"agent"}];
+  const scope = context.adaptationScope(report,edits,{"p/c":"read","p/d":{flag:true}});
+  assert.deepEqual(Array.from(scope.pages),["b","d","e","f"]);
+  assert.deepEqual(Array.from(scope.examples),[hand]);
+  const candidate = structuredClone(report);
+  for (const page of candidate.pages) page.question = "Agent 简写";
+  edits.push({...hand,pageId:"e"});
+  const state = {pending:{pages:scope.pages},edits};
+  const result = context.importAdaptation(report,candidate,state,{"p/b":{read:true},"p/f":"read"});
+  assert.equal(result.count,1);
+  assert.equal(result.edits.at(-1).pageId,"d");
+  assert.equal(result.edits.at(-1).after,"Agent 简写");
+  assert.deepEqual(result.edits.slice(0,3),edits);
+});
+
+test("guide edits cover the plan, example and decisions without rewriting the evidence",()=>{
+  const report = JSON.parse(fs.readFileSync(path.join(__dirname,"../skills/reviewpilot/references/minimal.json"),"utf8")).report;
+  const original = structuredClone(report);
+  const {plan,decisions} = report.brief;
+  const changes = [
+    ["claim/"+plan[0].claim+"/text","按折扣前的金额算。"],
+    ["example/input","假设正好 100 元。"],
+    ["decision/"+decisions[0].claim+"/suggestion","先对照已有订单。"]
+  ].map(([id,after])=>({id,after,pageId:"",by:"user",before:context.readingSheet(report,"").fields.get(id).before}));
+  const result = context.readingSheet(report,"",changes);
+  assert.equal(result.claims.get(plan[0].claim).text,changes[0].after);
+  assert.equal(result.page.brief.example.input,changes[1].after);
+  assert.equal(result.page.brief.decisions[0].suggestion,changes[2].after);
+  assert.deepEqual(report,original);
+  report.brief.decisions = [];
+  assert.equal(context.readingSheet(report,"",changes).conflicts.length,1);
+  delete report.brief;
+  assert.equal(context.readingSheet(report,"",changes).conflicts.length,3);
+});
+
+test("guide prompts separate human decisions from optional technical checks",()=>{
+  const {create,summary,audit} = JSON.parse(fs.readFileSync(path.join(__dirname,"../web/tasks.json"),"utf8"));
+  for (const field of ["report.lead[0]","report.brief","plan","example","decisions","[]"]) assert.ok(create.brief.includes(field));
+  assert.match(create.detail,/report.readingPath/);
+  assert.match(summary.action,/保留原精读章节/);
+  assert.match(audit.action,/check/);
 });
 
 test("local materials stay optional and have task-specific verification instructions",()=>{

@@ -23,11 +23,24 @@
       {"path":"src/discount.ts","priority":"high","reason":"订单刚好 100 元时优惠发生变化，请对照活动规则确认门槛是否包含等号。"}
     ],
     "lead": ["boundary"],
+    "brief": {
+      "plan": [{"label": "怎么算满额", "claim": "rule"}],
+      "example": {"input": "同一场满 100 元打折的活动，分别下 99、100、101 元三笔订单。", "claim": "orders"},
+      "decisions": [{
+        "question": "是否有要求严格超过门槛的活动共用这段判断？",
+        "claim": "limit",
+        "suggestion": "请核对生效中的活动文案。若两种规则并存，按活动配置区分等号的处理。",
+        "page": "threshold"
+      }]
+    },
+    "readingPath": [
+      {"pages":["threshold"],"bridge":"先看金额比较多出的等号，再用 99、100、101 元验证只有门槛本身的结果变化。"}
+    ],
     "claims": [
       {
         "id": "boundary",
         "kind": "fact",
-        "text": "订单刚好 100 元时，以前不打折，现在能享受优惠。入口处的比较从大于改成了大于等于。",
+        "text": "以前顾客把订单凑到活动写明的门槛，结账时仍然没有折扣。这次让刚好满额的订单也能享受优惠。",
         "refs": ["new", "old"]
       },
       {
@@ -39,8 +52,14 @@
       {
         "id": "limit",
         "kind": "inference",
-        "text": "这条比较适合包含门槛金额的活动。若同一入口还支持“超过 100 元才打折”，就需要区分两种规则。",
+        "text": "如果严格要求超过 100 元的活动也经过这里，正好 100 元的订单会多拿一次折扣。",
         "refs": ["new"]
+      },
+      {
+        "id": "rule", "kind": "fact", "text": "结账时比较订单金额和活动门槛。以前只有金额更高才通过，现在相等也通过。", "refs": ["old", "new"]
+      },
+      {
+        "id": "orders", "kind": "derivation", "text": "只有 100 元这笔从不打折变成打折。99 元仍不打折，101 元仍打折。", "refs": ["old", "new"]
       }
     ],
     "pages": [

@@ -30,6 +30,32 @@ progress::-webkit-progress-value { background:#3d64e9 }
 #reportBar { min-height:48px; flex:none; font-size:12px; color:var(--muted) }
 #reportBar select,#intent { font:inherit; font-weight:550; min-width:0; max-width:46%; text-overflow:ellipsis; color:#394e70; border-radius:6px; border:1px solid var(--line); background:#fff; padding:4px 8px }
 #reloadGuide { margin-left:auto; font-size:12px }
+#upgrade { font-weight:600; padding:4px 8px; background:#edf3ff }
+#upgradeHint { color:#365284; background:#f1f5ff; line-height:1.65; padding:10px 12px; border-radius:8px; overflow-wrap:anywhere }
+#task #intent { max-width:100%; width:100%; font-size:14px }
+.business-context { border-left:3px solid #5a7be5; padding:2px 15px; margin:10px 0 12px; line-height:1.7 }
+.business-context b { color:#294782; font-size:14px }
+.business-context .scenario-scope { color:#526582; font-size:13px; margin-top:4px }
+.term { display:inline; white-space:normal; font:inherit; color:#2754b2; text-decoration:underline dotted #7898df; text-underline-offset:4px; cursor:help; border-radius:2px }
+.term:is(:hover,:focus-visible) { background:#e8f0ff; color:#1642ae }
+#termTip { position:fixed; z-index:20; width:min(350px,calc(100vw - 24px)); max-height:45dvh; overflow:auto; background:white; padding:14px 17px; border:1px solid #c6d6f4; border-radius:11px; box-shadow:0 8px 28px #213f7329 }
+#dictionary { width:min(620px,94vw); max-height:80dvh }
+#dictionary h2 { position:sticky; top:-24px; margin:-24px -24px 0; padding:18px 24px; background:white; border-bottom:1px solid var(--line) }
+#definitions .term-definition { padding:15px 0; border-bottom:1px solid var(--line) }
+.term-definition { font-size:14px; line-height:1.65; overflow-wrap:anywhere }
+.term-definition small { margin-left:8px; font:12px var(--mono); color:var(--muted) }
+.term-definition p { margin:4px 0 0; color:#354971; font-size:14px }
+.term-definition .term-example { border-left:2px solid #b8ccff; margin-top:8px; padding-left:10px; color:#576888; font-size:13px }
+.design-card { margin:12px 0 22px; border:1px solid #ceddef; border-radius:12px; overflow:hidden; line-height:1.7 }
+.design-card h3 { padding:12px 17px 1px; margin:0; background:#f1f6ff; color:#21427e; font-size:16px }
+.design-problem { background:#f1f6ff; margin:0; padding:2px 17px 12px; font-size:14px }
+.design-row { display:grid; grid-template-columns:7em 1fr; padding:10px 0; margin:0 17px; border-bottom:1px solid #e8eef8; gap:6px; font-size:14px }
+.design-row b { font-weight:600; color:#314e82 }
+.design-row p { margin:0 }
+.design-links { display:flex; gap:20px; padding:10px 17px }
+.design-row .link { font-size:12px; margin-left:8px }
+.block.check { scroll-margin-top:56px }
+.block.check:focus { outline:2px solid #7998ee; outline-offset:-2px }
 #guideError,.range-note,.gap { padding:11px 15px; border-radius:8px; background:#fffaed; color:#855118; margin-bottom:14px; font-size:13px; overflow-wrap:anywhere }
 #guideError .link { margin-left:12px }
 #paper,#summary { overflow:auto; flex:1; outline:none; padding-right:6px; scrollbar-width:thin; overflow-wrap:anywhere; scrollbar-gutter:stable }
@@ -247,6 +273,8 @@ progress::-webkit-progress-value { background:#3d64e9 }
   .stage { min-width:76px; padding:7px 4px; font-size:13px }
   .edge { padding:2px; font-size:11px }
   .question { font-size:21px }
+  .design-row { grid-template-columns:1fr; gap:2px; margin:0 12px }
+  .design-card h3,.design-problem,.design-links { padding-inline:12px }
   .actions nav { overflow-x:auto; max-width:100%; scrollbar-width:thin }
   .audit-gap,.audit-case { padding:12px }
   .audit-case summary { margin:-12px; padding:12px; gap:6px }

@@ -61,6 +61,26 @@ class ContractTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ReviewError):
                 protocol.validate(doc)
 
+    def test_reading_aids_are_optional_and_validate_their_references(self):
+        doc = sample()
+        body = doc["report"]
+        design = body["pages"][0]["design"]
+        for field, wrong in (("decision", "edge"), ("decision", "missing"),
+                             ("tradeoff", "new"), ("counterexample", "threshold"),
+                             ("check", "comparison"), ("check", "bad"), ("problem", " ")):
+            original = design[field]
+            design[field] = wrong
+            with self.subTest(field=field, wrong=wrong), self.assertRaises(ReviewError):
+                protocol.validate(doc)
+            design[field] = original
+        for term in ("优惠门槛", "门槛金额", " 带空格", "换\n行"):
+            body["glossary"].append(dict(term=term, definition="说明"))
+            with self.subTest(term=term), self.assertRaisesRegex(ReviewError, "glossary"):
+                protocol.validate(doc)
+            body["glossary"].pop()
+        del body["glossary"], body["background"], body["pages"][0]["design"]
+        protocol.validate(doc)
+
     def test_graph_and_table(self):
         doc = sample()
         blocks = doc["report"]["pages"][0]["blocks"]
@@ -144,6 +164,53 @@ class ReaderTests(unittest.TestCase):
             self.write(self.doc)
             with self.subTest(items=items), self.assertRaises(ReviewError):
                 self.read()
+
+    def test_update_only_selected_report_and_reject_stale_draft(self):
+        self.write(self.doc)
+        other = report.location(self.repo, self.sha, "other")
+        original = self.output.read_bytes()
+        other.write_bytes(original)
+        version = self.read()["version"]
+        draft = report.make_draft(other, version)
+        stale = report.make_draft(other, version)
+        self.assertEqual(len(report.listing(self.repo, self.sha)["entries"]), 2)
+        self.doc["report"]["title"] = "新模板"
+        draft.write_text(json.dumps(self.doc), encoding="utf-8")
+        with self.assertRaises(ReviewError):
+            report.apply_draft(self.repo, self.sha, "main", draft)
+        backup = report.apply_draft(self.repo, self.sha, "other", draft)
+        self.assertEqual(backup.read_bytes(), original)
+        self.assertEqual(self.output.read_bytes(), original)
+        self.assertFalse(draft.exists())
+        with self.assertRaisesRegex(ReviewError, "修改"):
+            report.apply_draft(self.repo, self.sha, "other", stale)
+        with self.assertRaisesRegex(ReviewError, "变化"):
+            report.make_draft(other, version)
+        self.assertEqual(report.load_report(self.repo, self.sha, "other")["report"]["title"], "新模板")
+
+    def test_bad_draft_keeps_original_and_can_be_fixed(self):
+        self.write(self.doc)
+        original = self.output.read_bytes()
+        draft = report.make_draft(self.output, self.read()["version"])
+        draft.write_text("{")
+        with self.assertRaisesRegex(ReviewError, "JSON"):
+            report.apply_draft(self.repo, self.sha, "main", draft)
+        for field in ("page", "snapshot", "ratings", "evidence"):
+            doc = copy.deepcopy(self.doc)
+            if field == "page":
+                doc["report"]["pages"][0]["id"] = "other"
+                doc["report"].pop("readingPath", None)
+            elif field == "snapshot":
+                doc["snapshot"]["compareMode"] = "range"
+            elif field == "ratings":
+                del doc["report"]["fileReviews"]
+            else:
+                doc["sources"][0]["lines"] = [1, 99999]
+            draft.write_text(json.dumps(doc))
+            with self.subTest(field=field), self.assertRaises(ReviewError):
+                report.apply_draft(self.repo, self.sha, "main", draft)
+            self.assertEqual(self.output.read_bytes(), original)
+            self.assertTrue(draft.exists())
 
     def test_parallel_agents_report_independently(self):
         def submit(priority):

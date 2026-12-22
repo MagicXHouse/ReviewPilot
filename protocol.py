@@ -53,12 +53,17 @@ BLOCKS = {
 SHAPES = [obj(id=ID, type=one(name), **fields,
               **({} if "title" in fields else {"title?": text(160)}))
           for name, fields in BLOCKS.items()]
+BACKGROUND = obj(scenario=text(260), **{"scope?": text(160)})
+TERM = obj(term=text(48), definition=text(220),
+           **{"example?": text(180), "aliases?": many(text(48), 1, 5)})
+DESIGN = obj(problem=text(200), decision=ID, counterexample=ID, tradeoff=ID, **{"check?": ID})
 PAGE = obj(id=ID, title=text(100), question=text(350),
            kind=one("overview", "architecture", "guide", "risk", "detail"),
-           blocks=many(dict(anyOf=SHAPES), 1, 8), **{"handoff?": text(160)})
+           blocks=many(dict(anyOf=SHAPES), 1, 8), **{"handoff?": text(160), "design?": DESIGN})
 FILE_REVIEW = obj(path=text(700), priority=one("high", "medium", "low"), reason=text(300))
 REPORT = obj(type=one("report"), title=text(160), lead=many(ID, 1, 10),
              claims=many(CLAIM, 1, 640), pages=many(PAGE, 1, 80),
+             **{"background?": BACKGROUND, "glossary?": many(TERM, 1, 80)},
              **{"fileReviews?": many(FILE_REVIEW, 0, 5000)},
              gaps=many(obj(target=ID, reason=text(), next=text()), 0))
 SCHEMA = obj(schemaVersion=one("1.0"),
@@ -117,6 +122,13 @@ def indexed(items, label):
 def validate(data):
     shape(data, SCHEMA)
     report = data["report"]
+    terms = set()
+    for entry in report.get("glossary", []):
+        for word in [entry["term"], *entry.get("aliases", [])]:
+            require(word == word.strip() and not any(ch in word for ch in "\n\r"),
+                    "glossary 词条不能换行或含首尾空格。")
+            require(word not in terms, f"glossary 术语或别名重复：{word}")
+            terms.add(word)
     paths = [item["path"] for item in report.get("fileReviews", [])]
     require(len(paths) == len(set(paths)), "fileReviews 中有重复的文件路径。")
     blocks = [b for page in report["pages"] for b in page["blocks"]]
@@ -148,6 +160,19 @@ def validate(data):
             require(c["refs"], f"{cid} 没有引用依据。")
     for ref in report["lead"]:
         claim(ref, "lead")
+    if "background" in report:
+        require(claims[report["lead"][0]]["kind"] != "open", "背景后应给出有依据的概述。")
+    checks = {block["id"] for block in blocks if block["type"] == "check"}
+    for page in pages.values():
+        if "design" not in page:
+            continue
+        design = page["design"]
+        for field in ("decision", "counterexample", "tradeoff"):
+            ref = design[field]
+            claim(ref, f"{page['id']}.design.{field}")
+            require(claims[ref]["kind"] != "open", f"design.{field} 需要依据，未知项请列入 gaps。")
+        require(claims[design["decision"]]["kind"] == "fact", "design.decision 需要源码事实。")
+        require("check" not in design or design["check"] in checks, "design.check 应指向核查场景。")
     for block in blocks:
         key, kind = block["id"], block["type"]
         if "claim" in block:

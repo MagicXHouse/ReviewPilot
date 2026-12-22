@@ -1,5 +1,19 @@
 "use strict";
 
+// Match literal terms, preferring longer names and whole English identifiers.
+function indexTerms(entries = []) {
+  const words = new Map();
+  for (const entry of entries) {
+    for (const word of [entry.term,...(entry.aliases || [])]) words.set(word,entry);
+  }
+  if (!words.size) return null;
+  const choices = [...words.keys()].sort((a,b)=>b.length-a.length).map(word=>{
+    const literal = word.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+    return (/^\w/.test(word) ? "(?<!\\w)" : "") + literal + (/\w$/.test(word) ? "(?!\\w)" : "");
+  });
+  return {words, pattern:new RegExp(choices.join("|"),"g")};
+}
+
 // Page ownership is shared by the chapter footer, the audit list and source links.
 function indexGuide(report) {
   const owners = new Map(), checks = [];
@@ -11,6 +25,9 @@ function indexGuide(report) {
       owners.get(id).add(page);
     };
     add(page.id);
+    if (page.design) {
+      for (const key of ["decision","counterexample","tradeoff"]) add(page.design[key]);
+    }
     for (const b of page.blocks) {
       add(b.id);
       add(b.claim);
@@ -30,7 +47,7 @@ function indexGuide(report) {
   const rank = item => ({high:0,medium:1})[item.block.review?.priority] ??
     (item.page.kind === "risk" ? 2 : 3);
   checks.sort((a,b)=>rank(a)-rank(b));
-  return {owners, checks, flow};
+  return {owners, checks, flow, terms:indexTerms(report.glossary)};
 }
 
 function chapterStatus(marks, id) {
@@ -63,10 +80,80 @@ const reader = (() => {
     node.onclick = action;
     return node;
   }
+  function definition(entry) {
+    const box = el("div",undefined,"term-definition");
+    box.append(el("b",entry.term));
+    if (entry.aliases) box.append(el("small",entry.aliases.join(" · ")));
+    box.append(el("p",entry.definition));
+    if (entry.example) box.append(el("p",entry.example,"term-example"));
+    return box;
+  }
+  let activeTerm;
+  function hideTerm() {
+    if (!activeTerm) return;
+    activeTerm.removeAttribute("aria-describedby");
+    activeTerm = null;
+    $("termTip").hidden = true;
+  }
+  function showTerm(trigger, entry) {
+    hideTerm();
+    activeTerm = trigger;
+    const tip = $("termTip");
+    tip.replaceChildren(definition(entry));
+    tip.hidden = false;
+    trigger.setAttribute("aria-describedby",tip.id);
+    const rect = trigger.getBoundingClientRect();
+    const left = Math.min(rect.left,innerWidth - tip.offsetWidth - 12);
+    const above = rect.top - tip.offsetHeight - 8;
+    const below = rect.bottom + 8;
+    tip.style.left = Math.max(12,left)+"px";
+    tip.style.top = (below+tip.offsetHeight < innerHeight-8 ? below : Math.max(8,above))+"px";
+  }
+  function annotate(root) {
+    if (!guideIndex.terms) return;
+    const {words,pattern} = guideIndex.terms;
+    // Never change source text, paths, controls or code selection.
+    for (const p of root.querySelectorAll("p, .question, td")) {
+      if (p.closest("button, a, pre, code, summary")) continue;
+      const seen = new Set();
+      for (const text of [...p.childNodes]) {
+        if (text.nodeType!==Node.TEXT_NODE) continue;
+        const parts = [];
+        let start = 0;
+        for (const match of text.data.matchAll(pattern)) {
+          const word = match[0], entry = words.get(word);
+          if (seen.has(entry)) continue;
+          seen.add(entry);
+          const term = button(word,()=>showTerm(term,entry),"term");
+          term.onmouseenter = term.onfocus = ()=>showTerm(term,entry);
+          term.onmouseleave = ()=>{ if (activeTerm===term && document.activeElement!==term) hideTerm(); };
+          term.onblur = ()=>{ if (activeTerm===term) hideTerm(); };
+          parts.push(text.data.slice(start,match.index),term);
+          start = match.index+word.length;
+        }
+        if (parts.length) text.replaceWith(...parts,text.data.slice(start));
+      }
+    }
+  }
+  $("terms").onclick = ()=>{
+    $("definitions").replaceChildren(...documentData.report.glossary.map(definition));
+    $("dictionary").showModal();
+  };
+  document.addEventListener("keydown",e=>{ if (e.key==="Escape") hideTerm(); });
+  document.addEventListener("pointerdown",e=>{ if (e.target!==activeTerm && !$("termTip").contains(e.target)) hideTerm(); });
+  document.addEventListener("scroll",e=>{ if (e.target!==$("termTip")) hideTerm(); },true);
+  window.addEventListener("resize",hideTerm);
+  function reportTools() {
+    hideTerm();
+    $("dictionary").close();
+    $("terms").hidden = !documentData?.report.glossary?.length;
+    $("upgrade").hidden = !documentData;
+  }
   function reset() {
     requestId++;
     syncing = false;
     manifest = documentData = pageId = stamp = null;
+    reportTools();
     currentName = "";
     $("outline").replaceChildren();
     $("summary").replaceChildren();
@@ -91,6 +178,7 @@ const reader = (() => {
     document.body.classList.toggle("with-outline", visible);
   }
   function leave(ai = false) {
+    hideTerm();
     changedFiles.show(false);
     $("reportBar").hidden = ai;
     $("guide").hidden = true;
@@ -122,6 +210,7 @@ const reader = (() => {
     else outline();
   }
   function enter(mode = "guide") {
+    hideTerm();
     view = mode;
     changedFiles.show(false);
     $("reportBar").hidden = false;
@@ -191,6 +280,7 @@ const reader = (() => {
         if (view === "audit") view = "guide";
         $("auditTab").hidden = true;
         documentData = pageId = null;
+        reportTools();
         $("guideError").hidden = true;
         $("outline").replaceChildren();
         if (!$("guide").hidden) displayReport();
@@ -202,9 +292,10 @@ const reader = (() => {
       if (!force && currentName === selected.name && stamp === selected.stamp) return;
       try { localStorage.setItem(key,selected.name); } catch { /* optional preference */ }
       $("deleteGuide").disabled = true;
-      $("mission").disabled = $("rateFiles").disabled = true;
+      $("upgrade").disabled = $("mission").disabled = $("rateFiles").disabled = true;
       if (currentName !== selected.name) {
         documentData = null;
+        reportTools();
         selectedNode = null;
         auditFilter = "checks";
         $("auditTab").hidden = true;
@@ -222,6 +313,7 @@ const reader = (() => {
       const scroll = $("paper").scrollTop;
       documentData = data;
       guideIndex = indexGuide(data.report);
+      reportTools();
       if (previous && !guideIndex.flow?.nodes.some(n=>n.id===selectedNode && (n.pageId || guideIndex.flow.page.id)===pageId)) {
         selectedNode = null;
       }
@@ -256,6 +348,7 @@ const reader = (() => {
       if (token === requestId) {
         syncing = false;
         $("deleteGuide").disabled = false;
+        $("upgrade").disabled = !documentData || !$("guideError").hidden;
         $("mission").disabled = $("rateFiles").disabled = !manifest;
       }
     }
@@ -331,6 +424,7 @@ const reader = (() => {
     return documentData?.report.pages.find(p => p.id === pageId);
   }
   function navigate(id, nodeId) {
+    hideTerm();
     pageId = id;
     selectedNode = nodeId;
     save();
@@ -501,6 +595,13 @@ const reader = (() => {
     const section = el("div",undefined,"summary-content");
     rangeNote(section);
     section.append(el("h2",title));
+    const {background} = documentData.report;
+    if (background) {
+      const box = el("div",undefined,"business-context");
+      box.append(el("b","为什么要做这个功能？"),el("p",background.scenario));
+      if (background.scope) box.append(el("p",background.scope,"scenario-scope"));
+      section.append(box);
+    }
     // Older reports can have ten long lead claims. Keep each claim intact.
     const rest = el("details",undefined,"summary-more");
     const extra = el("summary");
@@ -544,6 +645,7 @@ const reader = (() => {
         if (matchMedia("(max-width:740px)").matches) $("review").scrollIntoView();
       },"primary"));
     section.append(footer);
+    annotate(section);
     $("summary").replaceChildren(section);
     $("summary").scrollTop = 0;
   }
@@ -650,8 +752,35 @@ const reader = (() => {
         section.append(row);
       }
     }
+    annotate(section);
     panel.replaceChildren(section);
     panel.scrollTop = keep ? scroll : 0;
+  }
+  function designCard(design) {
+    const box = el("section",undefined,"design-card");
+    box.append(el("h3","为什么这样设计？"),el("p",design.problem,"design-problem"));
+    for (const [field,label] of [["decision","代码怎么做"],["counterexample","如果不这样做"],["tradeoff","有什么取舍"]]) {
+      const c = claims.get(design[field]);
+      const row = el("div",undefined,"design-row");
+      const text = el("p");
+      text.append(claimBadge(c.kind),c.text);
+      if (field!=="decision") text.append(button("依据",()=>showSource(c.refs[0],{focus:c.text,refs:c.refs})));
+      row.append(el("b",label),text);
+      box.append(row);
+    }
+    const links = el("div",undefined,"design-links");
+    const decision = claims.get(design.decision);
+    links.append(button("查看判断代码",()=>showSource(decision.refs[0],
+      {focus:decision.text,refs:decision.refs})));
+    const check = guideIndex.checks.find(item=>item.block.id===design.check);
+    if (check) links.append(button("怎么验证 →",()=>{
+      if (pageId!==check.page.id) openChapter(check.page.id);
+      const target = $("paper").querySelector('[data-check="'+check.block.id+'"]');
+      target.focus({preventScroll:true});
+      target.scrollIntoView({block:"start"});
+    }));
+    box.append(links);
+    return box;
   }
   function renderPage() {
     const page = currentPage();
@@ -681,8 +810,10 @@ const reader = (() => {
       section.append(el("p",page.handoff,"chapter-bridge"));
     }
     section.append(el("h2",page.question,"question"));
+    if (page.design) section.append(designCard(page.design));
     const node = guideIndex.flow?.nodes.find(n=>n.id===selectedNode);
-    if (node && !page.blocks.some(b=>b.type==="explain" && b.items.includes(node.after))) {
+    if (node && ![page.design?.decision,page.design?.counterexample,page.design?.tradeoff].includes(node.after)
+        && !page.blocks.some(b=>b.type==="explain" && b.items.includes(node.after))) {
       section.append(all(el("div",undefined,"node-info"),[el("b",node.label),claim(node.after)]));
     }
     for (const block of page.blocks) section.append(drawBlock(block));
@@ -703,6 +834,7 @@ const reader = (() => {
       section.append(el("p","下一章　"+(next.handoff || next.question),"next-chapter"));
     }
     section.append(links);
+    annotate(section);
     paper.replaceChildren(section);
     paper.scrollTop = 0;
     const current = position.querySelector('[aria-current="step"]');
@@ -791,6 +923,8 @@ const reader = (() => {
         break;
       }
       case "check":
+        box.dataset.check = b.id;
+        box.tabIndex = -1;
         box.append(el("b",b.question),el("p","操作　" + b.action),el("p","预期　" + b.expect),claim(b.claim),
           button("标记本节待复核",()=>{ if(!mark(currentPage()).flag) markPage("flag"); toast("已标记本节待复核"); }));
         break;
@@ -817,6 +951,7 @@ const reader = (() => {
     function select(btn, label, id, page) {
       for (const b of buttons) b.setAttribute("aria-pressed",String(b===btn));
       panel.replaceChildren(el("b",label),claim(id));
+      if (panel.isConnected) annotate(panel);
       if (page && page !== pageId) panel.append(button("阅读相关章节 →",()=>navigate(page)));
     }
     for (const [side,field,title] of [["base","before","修改前"],["head","after","修改后"]]) {
@@ -947,12 +1082,14 @@ const reader = (() => {
   async function task(intent, context) {
     if (!manifest) return toast("请先加载本地报告目录。");
     const target = snapshot;
+    const selectedReport = documentData;
     try {
       if (!prompts) prompts = await (await fetch("/tasks.json",{cache:"no-store"})).json();
     } catch {
       return toast("任务模板加载失败，请检查 web/tasks.json 的格式。");
     }
     if (target !== snapshot) return;
+    if (selectedReport !== documentData) return toast("报告已更新，请重新打开任务。");
     const existing = !!documentData;
     const page = currentPage();
     const summaryIds = !$("guide").hidden && view === "guide" && documentData?.report.lead;
@@ -964,11 +1101,13 @@ const reader = (() => {
       if (key==="create") return !existing && !currentName;
       if (key==="independent" || key==="priorities") return true;
       if (key==="audit") return existing && !standalone;
+      if (key==="upgrade") return existing && !standalone && $("guideError").hidden;
       if (key==="summary") return !!summaryIds;
       if (summaryIds) return key==="correct";
       return existing && !standalone;
     });
     const updating = !!currentName;
+    if (!modes.includes(intent) && intent==="upgrade") return toast("请先载入有效报告。");
     const activeName = currentName || "main";
     const targetRepo = repo.path;
     const info = manifest;
@@ -981,6 +1120,10 @@ const reader = (() => {
       const kind = options.value;
       const independent = kind==="independent";
       $("parallelHint").hidden = !independent;
+      $("upgradeHint").hidden = kind!=="upgrade";
+      $("upgradeHint").textContent = kind==="upgrade"
+        ? "将任务粘贴给之前的 Agent，或交给新的本地 Agent。它会更新 "+activeName+".json，保留旧版备份和章节进度。"
+        : "";
       const instruction = [
         "请按 ReviewPilot 的规范工作。先读 " + info.skill + "，无需通读工具工程。",
         "只读目标仓库 " + quotePath(targetRepo),
@@ -988,7 +1131,7 @@ const reader = (() => {
         prompts[kind].action
       ];
       if (!independent) {
-        if (existing && !standalone && !["priorities","audit"].includes(kind)) {
+        if (existing && !standalone && !["priorities","audit","upgrade"].includes(kind)) {
           instruction.push(summaryIds ? "当前导读的结论 ID " + quote(summaryIds)
             : "阅读位置 " + quote({page:page.id,blocks:page.blocks.map(b=>b.id)}));
         }
@@ -1005,10 +1148,18 @@ const reader = (() => {
         if (independent || !existing) {
           instruction.push("同一份 JSON 中，report.lead 引用 1 至 3 条独立易懂的导读结论，合计不超过 260 字。report.pages 承载精读，章节开头承接前一章的结果，提出新的具体问题。");
         }
-        if (independent || !existing || kind==="audit") {
+        if (independent || !existing || kind==="upgrade") instruction.push(prompts.create.reader);
+        if (independent || !existing || kind==="audit" || kind==="upgrade") {
           instruction.push("按作者指南写整体流程与审核重点。有图时逐个核对节点的 pageId 是否指向解释该步骤的章节。逐项确认 check.review 的理由有依据，未执行的验证只写预期。");
         }
-        if (independent) {
+        if (kind==="upgrade") {
+          const edit = cli+" --name "+activeName;
+          instruction.push("选中的原报告 "+quotePath(currentFile)+"。只运行一次以下命令获得草稿的完整路径。草稿已经包含原报告。\n"+
+            edit+" --draft "+selectedReport.version,
+            "在草稿中完成改写。将下方 DRAFT_PATH 替换为命令返回的路径，保留引号。工具会核对 Git、备份原件并更新当前报告。\n"+
+            edit+" --apply 'DRAFT_PATH'",
+            "校验错误只修草稿后重试。若版本已改变则停止并说明冲突，不要直接覆盖原件。完成后给出旧版备份路径和最值得人验证的反例。");
+        } else if (independent) {
           instruction.push("第一步，单独运行一次以下命令。将 AGENT 换成你的英文简称（例如 codex、claude 或 deepseek）。每个进程独立领取路径，不共用已分配的文件名。\n" +
             cli + " --new AGENT",
             "只向命令返回的唯一 JSON 路径写入完整报告。不要读取其他报告。把路径的文件名去掉 .json 后替换下方 NAME 执行校验，修正本报告的问题再回复。\n" + cli + " --name NAME");
@@ -1039,6 +1190,7 @@ const reader = (() => {
     return task(view === "guide" ? "summary" : view === "audit" ? "audit" : "plain");
   };
   $("parallelTask").onclick = () => task("independent");
+  $("upgrade").onclick = () => task("upgrade");
   $("rateFiles").onclick = () => task("priorities");
   $("copyTask").onclick = async () => {
     try {

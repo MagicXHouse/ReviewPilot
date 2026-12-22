@@ -1,5 +1,6 @@
 """Local report discovery and verification, shared by the reader and external agents."""
 import argparse
+from contextlib import suppress
 import hashlib
 import io
 import json
@@ -8,6 +9,7 @@ from pathlib import Path
 import re
 import secrets
 import subprocess
+import tempfile
 
 from protocol import SCHEMA, require, validate
 from repository import (RAW_LIMIT, SECRET_PATH, ReviewError, changes, git, git_process,
@@ -154,21 +156,29 @@ def excerpts(root, data):
     return result
 
 
-def load_report(path, head, name):
-    root = repository(str(path))
-    target = location(root, head, name)
+def read_bytes(target):
     try:
         with target.open("rb") as fp:
             raw = fp.read(LIMIT + 1)
         require(len(raw) <= LIMIT, "报告超过 2 MB，请拆分。")
+        return raw
+    except OSError as exc:
+        raise ReviewError("未读到报告，请检查文件路径。") from exc
+
+
+def load_report(path, head, name):
+    root = repository(str(path))
+    return verify_report(root, head, read_bytes(location(root, head, name)))
+
+
+def verify_report(root, head, raw):
+    try:
         data = json.loads(raw.decode("utf-8-sig"))
         json.dumps(data, ensure_ascii=False, allow_nan=False).encode()
     except json.JSONDecodeError as exc:
         raise ReviewError(f"JSON 第 {exc.lineno} 行、第 {exc.colno} 列格式错误。") from exc
     except (ValueError, RecursionError) as exc:
         raise ReviewError("报告应为 UTF-8 编码的 JSON 对象。") from exc
-    except OSError as exc:
-        raise ReviewError("未读到报告，请检查文件路径。") from exc
     if isinstance(data, dict):
         data.pop("status", None)  # legacy renderer metadata, never trust it
     validate(data)
@@ -192,6 +202,65 @@ def load_report(path, head, name):
                 version=hashlib.sha256(raw).hexdigest())
 
 
+def make_draft(target, expected):
+    raw = read_bytes(target)
+    require(hashlib.sha256(raw).hexdigest() == expected, "当前报告已变化，请重新复制修改任务。")
+    # Drafts are not .json files and never enter the reader's live report list.
+    with tempfile.NamedTemporaryFile(dir=target.parent, prefix=f".{target.stem}.{expected}.",
+                                     suffix=".draft", delete=False) as draft:
+        draft.write(raw)
+    return Path(draft.name)
+
+
+def apply_draft(root, head, name, draft):
+    target = location(root, head, name)
+    draft = Path(draft).absolute()
+    match = re.fullmatch(rf"\.{re.escape(name)}\.([0-9a-f]{{64}})\.[\w-]+\.draft", draft.name)
+    require(match and draft.parent == target.parent and draft.resolve() == draft and draft.is_file(),
+            "请使用当前报告的 --draft 命令返回的草稿路径。")
+    expected = match.group(1)
+    raw = read_bytes(draft)
+    data = verify_report(root, head, raw)
+    original = read_bytes(target)
+    require(hashlib.sha256(original).hexdigest() == expected, "报告已被修改，未覆盖。")
+    old = verify_report(root, head, original)
+    require(old["snapshot"] == data["snapshot"], "草稿不能改变原报告的比较范围。")
+    ids = {p["id"] for p in data["report"]["pages"]}
+    require(all(p["id"] in ids for p in old["report"]["pages"]), "请保留原章节 ID，以便恢复阅读进度。")
+    reviewed = {item["path"] for item in data["report"].get("fileReviews", [])}
+    require(all(item["path"] in reviewed for item in old["report"].get("fileReviews", [])),
+            "草稿遗漏了已有的文件评级。")
+    history = target.parent / ".history"
+    require(history.resolve() == history, "备份目录不能是链接。")
+    history.mkdir(exist_ok=True)
+    # Serialize competing upgrades. Publish only the exact bytes we verified.
+    lock = history / (name + ".lock")
+    try:
+        lock.touch(exist_ok=False)
+    except FileExistsError:
+        raise ReviewError("该报告正在更新，请稍后重试。") from None
+    try:
+        backup = history / f"{name}.{secrets.token_hex(8)}.json"
+        with backup.open("xb") as fp:
+            fp.write(original)
+        pending = tempfile.NamedTemporaryFile(dir=target.parent, delete=False)
+        temp = Path(pending.name)
+        try:
+            with pending:
+                pending.write(raw)
+            require(read_bytes(target) == original, "报告已被修改，未覆盖。")
+            temp.replace(target)
+        finally:
+            temp.unlink(missing_ok=True)
+    finally:
+        lock.unlink(missing_ok=True)
+    # Publication has succeeded even if the editor still holds the draft open.
+    with suppress(OSError, ReviewError):
+        if read_bytes(draft) == raw:
+            draft.unlink()
+    return backup
+
+
 def main():
     parser = argparse.ArgumentParser(description="ReviewPilot 报告校验器")
     parser.add_argument("--repo", help="目标仓库路径")
@@ -199,7 +268,10 @@ def main():
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--name", default="main", help="报告名，不带 .json")
     group.add_argument("--new", metavar="AGENT", help="为并行任务生成独立报告路径，参数为 Agent 简称")
-    parser.add_argument("--prepare", action="store_true", help="建立输出目录并打印目标路径")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--prepare", action="store_true", help="建立输出目录并打印目标路径")
+    mode.add_argument("--draft", metavar="VERSION", help="按页面版本创建当前报告的修改草稿")
+    mode.add_argument("--apply", metavar="DRAFT", help="校验草稿，备份并更新当前报告")
     parser.add_argument("--schema", action="store_true", help="输出完整 JSON Schema")
     args = parser.parse_args()
     if args.schema:
@@ -207,6 +279,8 @@ def main():
         return
     if not args.repo or not args.head:
         parser.error("需要 --repo 和 --head")
+    if args.new is not None and (args.draft is not None or args.apply is not None):
+        parser.error("修改报告请指定 --name，不能使用 --new")
     try:
         root = repository(args.repo)
         head = resolve(root, args.head)
@@ -214,6 +288,13 @@ def main():
             print(new_path(root, head, args.new))
             return
         target = location(root, head, args.name)
+        if args.draft is not None:
+            print(make_draft(target, args.draft))
+            return
+        if args.apply is not None:
+            backup = apply_draft(root, head, args.name, args.apply)
+            print(f"已更新 {target}，旧版备份在 {backup}")
+            return
         if args.prepare:
             target.parent.mkdir(parents=True, exist_ok=True)
             print(target)

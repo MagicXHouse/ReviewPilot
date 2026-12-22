@@ -6,9 +6,28 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
 const path = require("node:path");
-const context = {$:()=>({}),setTimeout(){}};
+const events = {addEventListener(){}};
+const context = {$:()=>({}),setTimeout(){},document:events,window:events};
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../web/reader.js"),"utf8"),context);
-const {indexGuide,chapterStatus,flowLayers} = context;
+const {indexGuide,chapterStatus,flowLayers,indexTerms} = context;
+
+test("glossary prefers the longest literal term and respects identifier boundaries",()=>{
+  const scale = {term:"相机倍率",aliases:["screenScale","scale.x"]};
+  const {pattern,words} = indexTerms([{term:"相机"},scale,{term:"C++"}]);
+  assert.deepEqual(Array.from("相机倍率与相机 screenScale myscreenScale scale.x scaleAx C++".matchAll(pattern),m=>m[0]),
+    ["相机倍率","相机","screenScale","scale.x","C++"]);
+  assert.equal(words.get("screenScale"),scale);
+  assert.equal(indexTerms(),null);
+});
+
+test("design evidence and cross-chapter checks remain discoverable",()=>{
+  const guide = {id:"intro",blocks:[],design:{decision:"why",counterexample:"input",tradeoff:"cost",check:"verify"}};
+  const detail = {id:"checks",blocks:[{id:"verify",type:"check",claim:"input"}]};
+  const {owners,checks} = indexGuide({pages:[guide,detail]});
+  assert.deepEqual([...owners.get("input")],[guide,detail]);
+  assert.deepEqual([...owners.get("cost")],[guide]);
+  assert.equal(checks.find(c=>c.block.id===guide.design.check).page,detail);
+});
 
 test("preserve legacy progress and distinguish reading from review",()=>{
   const status = value=>({...chapterStatus({"p/a":value},"a")});

@@ -12,6 +12,13 @@
   "report": {
     "type": "report",
     "title": "满额优惠包含门槛金额",
+    "background": {
+      "scenario": "顾客看到“满 100 元打折”，凑到正好 100 元，结账时却没有折扣。",
+      "scope": "用整元订单说明优惠门槛。退款后如何重新结算还要单独核对。"
+    },
+    "glossary": [
+      {"term": "优惠门槛", "aliases": ["门槛金额"], "definition": "订单享受折扣所需达到的最低金额。", "example": "满 100 元打折，门槛就是 100 元。"}
+    ],
     "fileReviews": [
       {"path":"src/discount.ts","priority":"high","reason":"订单刚好 100 元时优惠发生变化，请对照活动规则确认门槛是否包含等号。"}
     ],
@@ -21,7 +28,19 @@
         "id": "boundary",
         "kind": "fact",
         "text": "订单刚好 100 元时，以前不打折，现在能享受优惠。入口处的比较从大于改成了大于等于。",
+        "refs": ["new", "old"]
+      },
+      {
+        "id": "edge",
+        "kind": "derivation",
+        "text": "去掉等号，100 元订单就会和 99 元订单一样错过折扣，101 元仍打折。",
         "refs": ["old", "new"]
+      },
+      {
+        "id": "limit",
+        "kind": "inference",
+        "text": "这条比较适合包含门槛金额的活动。若同一入口还支持“超过 100 元才打折”，就需要区分两种规则。",
+        "refs": ["new"]
       }
     ],
     "pages": [
@@ -31,6 +50,10 @@
         "title": "刚好满额",
         "handoff": "先用一笔刚好达到门槛的订单确认优惠规则，再比较相差一元的两笔订单。",
         "question": "订单正好 100 元，折扣会生效吗？",
+        "design": {
+          "problem": "满 100 元和超过 100 元只差一笔临界订单，平时挑大额订单试不出来。",
+          "decision": "boundary", "counterexample": "edge", "tradeoff": "limit", "check": "verify"
+        },
         "blocks": [
           {"id": "comparison", "type": "diff", "before": "old", "after": "new", "claim": "boundary"},
           {"id": "verify", "type": "check", "claim": "boundary", "question": "满 100 元打折的规则只改变刚好 100 元的订单吗？",

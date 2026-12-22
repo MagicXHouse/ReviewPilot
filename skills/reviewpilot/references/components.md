@@ -24,6 +24,14 @@
 ]
 ```
 
+## 业务背景、术语与设计原理
+
+三个字段均可省略。没有它们的报告仍可阅读。完整示例见 [minimal.json](minimal.json)。
+
+- `report.background` 的 `scenario` 最多 260 字，先说明谁想做什么、遇到什么问题。`scope` 可选，最多 160 字，标明示例假设和适用范围。有背景时，`lead[0]` 需有依据。
+- `report.glossary` 有 1 至 80 项。每项包含 `term`（48 字内）、`definition`（220 字内）。可选 `example`（180 字内）和 `aliases`（1 至 5 个，每个 48 字内）。词条和别名全局唯一，按原文区分大小写。阅读器优先匹配长词，跳过源码和操作按钮。
+- `page.design.problem` 最多 200 字，说明这条规则要解决什么问题。`decision` 引用一条 fact 的 ID，第一处引用指向决定结果的源码。`counterexample` 与 `tradeoff` 各引用一条有证据的非 open 结论。假设去掉规则的推断用 inference，给定输入可算出的结果用 derivation。可选的 `check` 是任一章节中 check 块的 ID。设计说明在正文前展示，不占用章节的 8 个块。
+
 ## 前后变化
 
 diff 的 before 和 after 用源码 ID。确有新增或删除时可以一侧为 null。图只在能够帮助定位执行阶段、分支或资源所有权时使用。节点引用结论 ID，before 对应 base，after 对应 head。比较图必须有两侧证据。单侧图 mode 选 head 或 base，另一侧填 null。节点按阅读顺序排列，pageId 可选。每图至多 12 个节点。边表示 call 调用、data 数据传递、order 先后顺序、owns 所有权，有条件的边要在结论里讲明条件。推断关系引用 inference。

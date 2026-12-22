@@ -78,10 +78,19 @@ function flowLayers({nodes, edges}) {
   return edges.every(e=>levels.get(e.to)===levels.get(e.from)+1) ? columns : null;
 }
 
+function materialInstructions(items, prompts, kind) {
+  if (!items.length) return [];
+  const paths = items.map(item=>JSON.stringify({[item.kind==="folder"?"文件夹":"文件"]:item.path}));
+  return ["辅助资料（只读，本机绝对路径）\n"+paths.join("\n"),
+    prompts.create.materialPolicy, prompts[kind].withMaterials].filter(Boolean);
+}
+
 const reader = (() => {
   let manifest, documentData, pageId, currentName, stamp, requestId = 0;
   let evidence, claims, marks, progressKey, prompts, firstOpen = true;
   let deleting, busy = false, syncing = false;
+  const materials = new Map();
+  let materialSession = 0;
   let view = "guide", guideIndex, selectedNode, auditFilter = "checks";
   const all = (node, children) => { node.append(...children); return node; };
   function button(label, action, cls = "link") {
@@ -178,6 +187,9 @@ const reader = (() => {
     $("deleteModal").close();
     $("reportState").textContent = "";
     $("task").close();
+    materials.clear();
+    $("materialList").replaceChildren();
+    $("brief").value = "";
     $("evidence").close();
     leave();
   }
@@ -1243,6 +1255,67 @@ const reader = (() => {
     const sep = manifest.directory.includes("\\") ? "\\" : "/";
     return manifest.directory + sep + name + ".json";
   }
+  function setupMaterials(build) {
+    const session = ++materialSession;
+    const list = $("materialList"), note = $("materialNote");
+    const form = $("materialForm"), input = $("materialPath");
+    const controls = [$("addFiles"),$("addFolder"),$("pasteMaterial"),input,$("addPath")];
+    const hint = "仅复制路径，交给能访问这些资料的本地 Agent。切换提交或刷新后清空。";
+    function status(message, error = false) {
+      note.textContent = message || (input.value.trim() ? "按回车或点「添加」确认路径，清空输入可取消。" : hint);
+      note.classList.toggle("error",error);
+    }
+    function togglePath(show) {
+      form.hidden = !show;
+      $("pasteMaterial").setAttribute("aria-expanded",String(show));
+      input.value = "";
+      pending(false);
+      if (show) input.focus();
+    }
+    function render() {
+      $("materialCount").textContent = materials.size ? "已添加 "+materials.size+" 项" : "可选";
+      list.replaceChildren();
+      for (const {kind,path} of materials.values()) {
+        const remove = button("移除",()=>{
+          materials.delete(path);
+          render();
+        });
+        remove.setAttribute("aria-label","移除 "+path);
+        list.append(all(el("li"),[el("small",kind==="folder"?"文件夹":"文件"),el("code",path),remove]));
+      }
+      status();
+      build();
+    }
+    function pending(value) {
+      for (const control of controls) control.disabled = value;
+      $("copyTask").disabled = value || !!input.value.trim();
+    }
+    async function add(kind) {
+      pending(true);
+      status(kind==="path" ? "正在检查路径…" : "请在系统窗口中选择资料…");
+      try {
+        const {items} = await api("materials",kind==="path" ? {kind,path:input.value} : {kind});
+        if (session!==materialSession || !$("task").open) return;
+        const count = materials.size;
+        for (const item of items) materials.set(item.path,item);
+        if (kind==="path") togglePath(false);
+        render();
+        if (items.length && count===materials.size) status("这些资料已添加，无需重复添加。");
+        else if (items.length) list.scrollTop = list.scrollHeight;
+      } catch (e) {
+        if (session===materialSession) status(e.message,true);
+      } finally {
+        if (session===materialSession) pending(false);
+      }
+    }
+    $("addFiles").onclick = ()=>add("file");
+    $("addFolder").onclick = ()=>add("folder");
+    $("pasteMaterial").onclick = ()=>{ togglePath(form.hidden); status(); };
+    input.oninput = ()=>{ pending(false); status(); };
+    form.onsubmit = e=>{ e.preventDefault(); add("path"); };
+    togglePath(false);
+    render();
+  }
   async function task(intent, context) {
     if (!manifest) return toast("请先加载本地报告目录。");
     const target = snapshot;
@@ -1296,7 +1369,8 @@ const reader = (() => {
         "请按 ReviewPilot 的规范工作。先读 " + info.skill + "，无需通读工具工程。",
         "只读目标仓库 " + quotePath(targetRepo),
         "固定比较范围 " + quote({base:snap.base,head:snap.head,compareMode:snap.compareMode || "commit"}),
-        prompts[kind].action
+        prompts[kind].action,
+        ...materialInstructions([...materials.values()],prompts,kind)
       ];
       if (!independent) {
         if (existing && !standalone && !["priorities","audit","upgrade"].includes(kind)) {
@@ -1357,7 +1431,7 @@ const reader = (() => {
     }
     options.onchange = build;
     $("focus").oninput = build;
-    build();
+    setupMaterials(build);
     $("task").showModal();
   }
   $("mission").onclick = () => {

@@ -11,6 +11,20 @@ const context = {$:()=>({}),setTimeout(){},document:events,window:events};
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../web/reader.js"),"utf8"),context);
 const {indexGuide,chapterStatus,flowLayers,indexTerms} = context;
 
+test("local materials stay optional and have task-specific verification instructions",()=>{
+  const prompts = JSON.parse(fs.readFileSync(path.join(__dirname,"../web/tasks.json"),"utf8"));
+  const items = [{kind:"file",path:"D:\\方案 v2\\需求.md"},{kind:"folder",path:"/tmp/docs 'v2'"}];
+  for (const [kind,focus] of [["create","业务问题"],["upgrade","当前报告"],["inherit","旧版"]]) {
+    assert.equal(context.materialInstructions([],prompts,kind).length,0);
+    const [list,policy,action] = context.materialInstructions(items,prompts,kind);
+    assert.deepEqual(list.split("\n").slice(1).map(line=>JSON.parse(line)),
+      [{"文件":items[0].path},{"文件夹":items[1].path}]);
+    for (const key of ["设计意图","Git 快照","设计偏差","sources","无法读取"]) assert.ok(policy.includes(key));
+    assert.ok(action.includes(focus));
+    assert.ok(!context.materialInstructions(items.slice(1),prompts,kind).join("\n").includes("需求.md"));
+  }
+});
+
 test("a single chapter off the main flow still shows its neighbours",()=>{
   const chapters = ["a","b","c","d"].map(id=>({id}));
   const route = [{pages:["a","b"]},{pages:["c"]},{pages:["d"]}];

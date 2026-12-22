@@ -24,15 +24,32 @@ ASSETS = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascri
           "/tasks.json": ("tasks.json", "application/json")}
 
 
-def pick_folder():
+def pick_paths(kind):
     # Run Tk's event loop on the main thread of its own short-lived process.
     try:
-        return subprocess.check_output(
-            [sys.executable, "-X", "utf8", str(Path(__file__).resolve()), "--pick"],
+        output = subprocess.check_output(
+            [sys.executable, "-X", "utf8", str(Path(__file__).resolve()), "--pick", kind],
             stderr=subprocess.DEVNULL, timeout=300, text=True, encoding="utf-8",
-        ).strip()
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise ReviewError("无法打开文件夹选择器，请直接粘贴项目路径。") from exc
+        )
+        return json.loads(output)
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        raise ReviewError("无法打开系统选择器，请直接粘贴路径。") from exc
+
+
+def material_path(value):
+    """Check one local selection without reading file contents or scanning directories."""
+    path = Path(value)
+    if not path.is_absolute():
+        raise ReviewError("请填写文件或文件夹的绝对路径。")
+    try:
+        path = path.resolve(strict=True)
+        if path.is_file():
+            return dict(kind="file", path=str(path))
+        if path.is_dir():
+            return dict(kind="folder", path=str(path))
+    except (OSError, ValueError, RuntimeError):
+        pass
+    raise ReviewError("找不到这份资料，请检查路径和访问权限。")
 
 
 def handle(route, data, initial):
@@ -52,7 +69,19 @@ def handle(route, data, initial):
         return deepseek.lookup(field("key"), field("model"), field("mode"), field("code"),
                                field("question"), field("language"))
     if route == "/api/pick":
-        return {"path": pick_folder()}
+        return {"path": next(iter(pick_paths("repo")), "")}
+    if route == "/api/materials":
+        kind = field("kind")
+        if kind == "path":
+            value = field("path").strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in ("\"", "'"):
+                value = value[1:-1]
+            paths = [value]
+        elif kind in ("file", "folder"):
+            paths = pick_paths(kind)
+        else:
+            raise ReviewError("请选择文件或文件夹。")
+        return {"items": [material_path(path) for path in paths]}
     if route == "/api/models":
         return deepseek.models(field("key"))
     if route == "/api/guide/candidates":
@@ -144,7 +173,8 @@ def main():
     parser.add_argument("--repo", help="启动时打开的 Git 项目路径")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--no-browser", action="store_true")
-    parser.add_argument("--pick", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--pick", choices=("repo", "file", "folder"), nargs="?", const="repo",
+                        help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.pick:
         import tkinter as tk
@@ -152,7 +182,13 @@ def main():
         window = tk.Tk()
         window.withdraw()
         window.attributes("-topmost", True)
-        print(filedialog.askdirectory(parent=window, mustexist=True, title="选择本地 Git 仓库"))
+        if args.pick == "file":
+            paths = filedialog.askopenfilenames(parent=window, title="选择辅助资料（可多选）")
+        else:
+            title = "选择本地 Git 仓库" if args.pick == "repo" else "选择辅助资料文件夹"
+            folder = filedialog.askdirectory(parent=window, mustexist=True, title=title)
+            paths = [folder] if folder else []
+        print(json.dumps(list(paths)))
         window.destroy()
         return
     with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:

@@ -197,6 +197,20 @@
     <select id="intent"></select>
     <p id="upgradeHint" hidden></p>
     <p id="parallelHint" hidden>同一份任务可粘贴给多个 Agent。各自运行分配命令后会得到独立文件名，写完后即可在报告列表切换。</p>
+    <section id="materials" aria-labelledby="materialsTitle">
+      <div class="material-bar">
+        <strong id="materialsTitle">辅助资料 <small id="materialCount">可选</small></strong>
+        <button id="addFiles" class="link">添加文件</button>
+        <button id="addFolder" class="link">添加文件夹</button>
+        <button id="pasteMaterial" class="link" aria-expanded="false" aria-controls="materialForm">粘贴路径</button>
+      </div>
+      <form id="materialForm" hidden>
+        <input id="materialPath" autocomplete="off" spellcheck="false" aria-label="辅助资料绝对路径" aria-describedby="materialNote" placeholder="粘贴文件或文件夹的绝对路径" required>
+        <button id="addPath" class="link">添加</button>
+      </form>
+      <ul id="materialList"></ul>
+      <div id="materialNote" role="status"></div>
+    </section>
     <label for="focus">补充要求</label>
     <textarea id="focus" rows="2" maxlength="2000" placeholder="可选。例如我只熟悉 Web，帮我对照一下 Native 的实现。"></textarea>
     <label for="brief">任务预览</label>

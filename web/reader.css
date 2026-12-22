@@ -216,10 +216,25 @@ progress::-webkit-progress-value { background:#3d64e9 }
 .improve button { font-size:13px; min-height:33px; padding:0 12px }
 .pager { border-top:1px solid var(--line); padding-top:17px }
 .pager button { white-space:normal; text-align:left }
-#task { width:min(650px,95vw); max-height:92dvh; overflow:auto }
+#task { width:min(760px,95vw); max-height:92dvh; overflow:auto }
+#materials { margin-top:16px; border-block:1px solid var(--line); padding:12px 0; font-size:13px }
+.material-bar,#materialForm,#materialList li { display:flex; align-items:center; gap:10px }
+.material-bar { flex-wrap:wrap }
+#materialsTitle { margin-right:auto; font-size:14px }
+#materialsTitle small,#materialNote { font-size:12px; font-weight:400; color:var(--muted) }
+#addFiles,#addFolder { background:#eff4ff; padding:4px 10px; border-radius:6px }
+#materialForm { margin-top:10px }
+#materialForm input { min-width:0; height:34px }
+#materialList { padding:0; margin:0; list-style:none; max-height:clamp(176px,25dvh,260px); overflow:auto }
+#materialList li { margin-top:7px; padding:6px 9px; background:#f6f8fc; border-radius:6px }
+#materialList small { flex:none; color:#405983 }
+#materialList code { flex:1; font:12px/1.6 var(--mono); overflow-wrap:anywhere }
+#materialNote { margin-top:6px }
+#materialNote.error { color:#ba372d }
+#task .buttons { position:sticky; bottom:-24px; background:#fff; padding:12px 0 18px; margin:0 0 -18px }
 #intent { font-size:14px; max-width:100% }
 #task textarea { width:100%; padding:10px; font:inherit; line-height:1.55; resize:vertical; border:1px solid #d5dfed; border-radius:7px }
-#task #brief { font:13px/1.6 var(--mono); color:#334666; background:#f6f8fc; word-break:break-word; max-height:30dvh }
+#task #brief { display:block; font:13px/1.6 var(--mono); color:#334666; background:#f6f8fc; word-break:break-word; height:clamp(110px,21dvh,210px) }
 #copyNote { margin-right:auto; color:#147254; font-size:13px }
 #evidence { width:min(1060px,94vw) }
 #sourceContext { margin:9px 0; padding:9px 12px; background:#f4f7ff; border-radius:7px; overflow-wrap:anywhere; font-size:13px; max-height:20dvh; overflow:auto }

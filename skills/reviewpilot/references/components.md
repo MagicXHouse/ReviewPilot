@@ -6,7 +6,7 @@
 - `report.fileReviews` 是逐文件的人工检视建议。每项含 `path`（比较范围内的仓库相对路径，重命名取新路径，删除取旧路径）、`priority`（`high`、`medium` 或 `low`）和 `reason`（1 至 300 字的具体理由）。每份报告最多 5000 项，路径唯一。新报告应覆盖所有能评估的文件，旧报告可省略这个数组。未列出的文件显示为「未评估」。行数与变更类型由 Git 提供。
 - `sources` 的 path 使用 Git 仓库相对路径和正斜杠。lines 为含首尾的正整数数组，每处最多 150 行。side 为 base 或 head。kind 默认为 source，测试必须标 test，另可用 doc、config。不要复制源码。引用未修改的调用者也可以。
 - `claims` 每条只说明一件可独立核对的事。fact 直接可读，inference 有前提的推断，derivation 是按明确输入推演的结果。三者都要有 refs。跨版本判断给两侧证据。open 可以没有引用，但必须在 gaps 里补一条 `{"target":"该结论ID","reason":"缺什么","next":"具体如何验证"}`。其他 gap 可指向 root、页面或块。
-- `lead` 用于「导读」，填写 1 至 3 个结论 ID，结论合计不超过 260 字。复用章节首个 explain 里的结论时，界面会提供对应问题的精读链接。旧报告可含更多结论，超出篇幅的部分折叠。首个 check 会作为可展开的验证场景出现在导读中。
+- `lead` 用于「导读」，填写 1 至 3 个结论 ID，结论合计不超过 260 字。复用章节首个 explain 里的结论时，界面会提供对应问题的精读链接。旧报告可含更多结论，超出篇幅的部分折叠。
 - `pages` 的顺序就是「精读」顺序。kind 可以是 overview、architecture、guide、risk、detail。每章 1 至 8 个块。避免把每个章节都套进相同模板。
 
 下列片段放进 blocks 数组。引用 ID 均为示意，需要关联本报告的真实对象。
@@ -42,14 +42,18 @@ diff 的 before 和 after 用源码 ID。确有新增或删除时可以一侧为
 }
 ```
 
+导读取首章或 overview 章中首张 head 或 compare 图的新版本。用节点的 `pageId` 指向相关章节，省略时定位到图所在章。精读会标出当前位置。章节可选填 `handoff`，最多 160 字，作为上一章末尾和本章开头的衔接提示。
+
 ## 推演和核查
 
 trace 所有单元格写字符串，列数一致，setup 交代初始状态。test 写清断言和未验证的边界。check 写可动手复现的步骤。三者按需要选用。
+
+「审核重点」收集所有 check。可给关键场景加 `review`，其中 `priority` 取 high 或 medium，`reason` 最多 160 字。评级场景优先，其余先列风险章节。此处的优先级独立于文件评级。
 
 ```json
 [
   {"id":"cases","type":"trace","claim":"c3","setup":"不考虑运费和叠加优惠。","columns":["金额","旧版","新版"],"rows":[["99","否","否"],["100","否","是"]]},
   {"id":"tests","type":"test","refs":["test1"],"claim":"c4","limit":"用例没有覆盖先退款再结算。"},
-  {"id":"manual","type":"check","claim":"c5","question":"退款后还能打折吗？","action":"下单 101 元，再退 2 元后结算。","expect":"按净额计算时应退出优惠分支。"}
+  {"id":"manual","type":"check","claim":"c5","question":"满 100 元优惠的订单退款后还能打折吗？","action":"两笔 101 元的订单分别退 1 元和 2 元后结算。","expect":"按净额计算，100 元仍打折，99 元退出优惠分支。","review":{"priority":"high","reason":"按退款前的金额判断会让已低于门槛的订单继续享受优惠。"}}
 ]
 ```

@@ -137,16 +137,21 @@ const changedFiles = (() => {
   }
 
   $("fileFilter").oninput = ()=>rebuild(visible[index]?.path);
-  $("files").onchange = () => {
-    const path = $("files").value;
+  function selectPath(path) {
     const i = visible.findIndex(f=>f.path===path);
     if (i >= 0) return pick(i);
     manual = true;
     filter = "all";
     $("fileFilter").value = "";
     rebuild(path);
-  };
+  }
+  $("files").onchange = () => selectPath($("files").value);
+  function openPath(path) {
+    if (!entries.some(f=>f.path===path)) return;
+    selectPath(path);
+    tab(false);
+  }
   $("prev").onclick = ()=>pick(index-1);
   $("next").onclick = ()=>pick(index+1);
-  return {show,load,attach, current:()=>visible[index]};
+  return {show,load,attach,openPath, current:()=>visible[index]};
 })();

@@ -29,10 +29,12 @@
         "id": "threshold",
         "kind": "detail",
         "title": "刚好满额",
+        "handoff": "先用一笔刚好达到门槛的订单确认优惠规则，再比较相差一元的两笔订单。",
         "question": "订单正好 100 元，折扣会生效吗？",
         "blocks": [
           {"id": "comparison", "type": "diff", "before": "old", "after": "new", "claim": "boundary"},
-          {"id": "verify", "type": "check", "claim": "boundary", "question": "门槛两侧的行为是否保持？",
+          {"id": "verify", "type": "check", "claim": "boundary", "question": "满 100 元打折的规则只改变刚好 100 元的订单吗？",
+           "review": {"priority": "high", "reason": "门槛判断错一元就会改变订单实付金额。"},
            "action": "分别输入 99、100 和 101 元，观察折扣分支。", "expect": "只有 100 元这一组的结果应当变化。"}
         ]
       }

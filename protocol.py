@@ -44,7 +44,8 @@ BLOCKS = {
     "related": dict(items=many(obj(ref=ID, label=text(100), focus=text()), 1, 24)),
     "trace": dict(setup=text(), columns=many(text(80), 1, 12),
                   rows=many(many(text(500), 1, 12), 1, 60), claim=ID),
-    "check": dict(question=text(), action=text(), expect=text(), claim=ID),
+    "check": dict(question=text(), action=text(), expect=text(), claim=ID,
+                  **{"review?": obj(priority=one("high", "medium"), reason=text(160))}),
     "test": dict(refs=many(ID), limit=text(), claim=ID),
     "graph": dict(mode=one("base", "head", "compare"), nodes=many(NODE, 1, 12),
                   edges=many(EDGE, 0, 50)),
@@ -54,7 +55,7 @@ SHAPES = [obj(id=ID, type=one(name), **fields,
           for name, fields in BLOCKS.items()]
 PAGE = obj(id=ID, title=text(100), question=text(350),
            kind=one("overview", "architecture", "guide", "risk", "detail"),
-           blocks=many(dict(anyOf=SHAPES), 1, 8))
+           blocks=many(dict(anyOf=SHAPES), 1, 8), **{"handoff?": text(160)})
 FILE_REVIEW = obj(path=text(700), priority=one("high", "medium", "low"), reason=text(300))
 REPORT = obj(type=one("report"), title=text(160), lead=many(ID, 1, 10),
              claims=many(CLAIM, 1, 640), pages=many(PAGE, 1, 80),

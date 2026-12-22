@@ -43,6 +43,24 @@ class ContractTests(unittest.TestCase):
             with self.subTest(item=item), self.assertRaises(ReviewError):
                 protocol.validate(item)
 
+    def test_handoff_and_review_are_optional_and_bounded(self):
+        doc = sample()
+        page = doc["report"]["pages"][0]
+        check = page["blocks"][-1]
+        check["review"]["priority"] = "medium"
+        protocol.validate(doc)
+        del check["review"], page["handoff"]
+        protocol.validate(doc)
+        page["handoff"] = "长" * 161
+        with self.assertRaises(ReviewError):
+            protocol.validate(doc)
+        del page["handoff"]
+        for value in ({"priority": "high"}, {"priority": "low", "reason": "原因"},
+                      {"priority": "medium", "reason": " "}, {"priority": "high", "reason": "长"*161}):
+            check["review"] = value
+            with self.subTest(value=value), self.assertRaises(ReviewError):
+                protocol.validate(doc)
+
     def test_graph_and_table(self):
         doc = sample()
         blocks = doc["report"]["pages"][0]["blocks"]

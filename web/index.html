@@ -82,6 +82,7 @@
         <div class="actions">
           <nav aria-label="查看内容">
             <button id="guideTab" aria-pressed="true"><i data-icon="book"></i>导读</button>
+            <button id="auditTab" aria-pressed="false" hidden><i data-icon="shield"></i>审核重点</button>
             <button id="deepTab" aria-pressed="false"><i data-icon="branch"></i>精读</button>
             <button id="diffTab" aria-pressed="false"><i data-icon="diff"></i>提交差异</button>
             <button id="aiTab" aria-pressed="false"><i data-icon="spark"></i>懒人检视</button>
@@ -101,6 +102,7 @@
         <div id="guideError" role="alert" hidden></div>
         <section id="guide" hidden>
           <article id="summary" aria-label="提交导读" tabindex="0" hidden></article>
+          <article id="audit" aria-label="审核重点" tabindex="0" hidden></article>
           <div id="paper" tabindex="0"></div>
         </section>
         <div class="scope">
@@ -144,6 +146,7 @@
   </dialog>
   <dialog id="evidence" aria-label="核对 Git 源码">
     <h2>核对源码<button class="icon" data-close aria-label="关闭"><i data-icon="close"></i></button></h2>
+    <div id="sourceContext"></div>
     <div id="origin"></div>
     <div id="sourceText" tabindex="0"></div>
     <div class="source-actions"><span id="lineHint"></span>

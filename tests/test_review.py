@@ -10,6 +10,7 @@ from urllib.error import HTTPError
 import app
 import deepseek
 import preferences
+import report
 import repository as repo
 
 
@@ -19,6 +20,12 @@ class GitTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name).resolve()
         self.path = str(self.root)
+        # Use a separate temporary directory so tests never write to the user's reports.
+        saved = tempfile.TemporaryDirectory(prefix="pilot summaries ")
+        self.addCleanup(saved.cleanup)
+        store = patch.object(report, "STORE", Path(saved.name).resolve())
+        store.start()
+        self.addCleanup(store.stop)
         self.git("init", "-b", "main")
         self.git("config", "user.name", "Tester")
         self.git("config", "user.email", "test@example.org")
@@ -136,6 +143,60 @@ class GitTests(unittest.TestCase):
                 response = app.handle("/api/explain", request, "")
                 self.assertEqual(response["text"], "导读")
                 self.assertEqual(remote.call_args.args[1]["messages"][1]["content"], full["content"])
+
+    @patch("deepseek.request")
+    def test_saved_summaries_delete_only_the_confirmed_version(self, remote):
+        (self.root / "story.txt").write_text("PRIVATE_DIFF\n")
+        head = self.commit("sample")
+        params = dict(path=self.path, sha=head)
+        remote.return_value = {"choices": [{"message": {"content": "saved answer"}}],
+                               "usage": {"total_tokens": 42, "other": "PRIVATE_USAGE"}}
+        def create(expanded):
+            snapshot = repo.preview(self.path, head, expanded)
+            return app.handle("/api/explain", dict(params, key="PRIVATE_KEY", model="test",
+                              digest=snapshot["digest"], expanded=expanded), "")
+
+        first, second = create(False), create(True)
+        self.assertNotEqual(first["id"], second["id"])
+        def history():
+            return app.handle("/api/summaries", params, "")["entries"]
+
+        self.assertEqual(history(), [first, second])
+        self.assertEqual(report.listing(self.root, head)["entries"], [])
+        stored = report.folder(self.root, head) / "summaries" / (first["id"] + ".json")
+        self.assertNotIn("PRIVATE_", stored.read_text(encoding="utf-8"))
+        (stored.parent / ("e"*32 + ".json")).write_text("{")
+        self.assertEqual(app.handle("/api/summaries", params, "")["skipped"], 1)
+        (self.root / "story.txt").write_text("different")
+        other = self.commit("other")
+        self.assertEqual(app.handle("/api/summaries", dict(params,sha=other), "")["entries"], [])
+        target = dict(params, id=first["id"], stamp=first["stamp"])
+        for invalid in (dict(id="../main"), dict(stamp="stale"), dict(sha=other)):
+            with self.assertRaises(repo.ReviewError):
+                app.handle("/api/summary/delete-permanently", {**target, **invalid}, "")
+        for obsolete in ("/api/summary/delete", "/api/summary/restore"):
+            with self.assertRaisesRegex(repo.ReviewError, "接口不存在"):
+                app.handle(obsolete, target, "")
+        others = set(stored.parent.iterdir()) - {stored}
+        result = app.handle("/api/summary/delete-permanently", target, "")
+        self.assertEqual(result, {"deleted": first["id"]})
+        self.assertEqual(set(stored.parent.iterdir()), others)
+        self.assertEqual(history(), [second])
+        self.assertEqual(remote.call_count, 2)
+
+    @patch("deepseek.request")
+    def test_storage_failure_does_not_lose_or_repeat_answer(self, remote):
+        (self.root / "file").write_text("sample")
+        head = self.commit("sample")
+        params = dict(path=self.path, sha=head, digest=repo.preview(self.path, head)["digest"],
+                      key="unit-test", model="test")
+        remote.return_value = {"choices": [{"message": {"content": "keep this answer"}}]}
+        with patch("summaries.os.replace", side_effect=PermissionError):
+            result = app.handle("/api/explain", params, "")
+        self.assertIn("saveError", result)
+        self.assertEqual(result["text"], "keep this answer")
+        remote.assert_called_once()
+        self.assertEqual(app.handle("/api/summaries", params, "")["entries"], [])
 
     def test_invalid_revision_and_empty_repo(self):
         with self.assertRaises(repo.ReviewError):

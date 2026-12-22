@@ -52,36 +52,18 @@ def new_path(root, head, agent):
     return path
 
 
-def archive(path, head, name, stamp, restore=False):
-    """Move only the selected version. Never remove the last copy of a report."""
-    root = repository(path)
-    target = location(root, head, name)
-    trash = target.parent / ".trash"
-    require(trash.resolve() == trash, "回收目录不能是链接。")
+def delete(path, head, name, stamp):
+    return delete_file(location(repository(path), head, name), stamp)
+
+
+def delete_file(target, stamp):
+    """Delete only the validated local version shown in the confirmation dialog."""
     try:
-        if restore:
-            require(re.fullmatch(r"[0-9a-f]{32}", stamp), "恢复凭证无效。")
-            source = trash / f"{name}.{stamp}.json"
-            require(source.is_file() and source.resolve() == source, "找不到要恢复的报告。")
-            # Exclusive creation so a replacement written by another agent survives.
-            os.link(source, target)
-            source.unlink()
-            return {"restored": name}
-        require(target.is_file() and revision(target) == stamp, "报告已被修改，请刷新后重新确认。")
-        ticket = secrets.token_hex(16)
-        trash.mkdir(exist_ok=True)
-        dest = trash / f"{name}.{ticket}.json"
-        target.rename(dest)
-        if revision(dest) != stamp:
-            if not target.exists():
-                os.link(dest, target)
-                dest.unlink()
-            raise ReviewError("报告已更新，请刷新列表后再试。")
-        return {"ticket": ticket}
-    except FileExistsError:
-        raise ReviewError("已有同名报告，未覆盖新文件。") from None
+        require(target.is_file() and revision(target) == stamp, "文件已修改或不存在，请刷新后重新确认。")
+        target.unlink()
+        return {"deleted": target.stem}
     except OSError:
-        raise ReviewError("报告移动失败，请检查目录权限或文件占用。") from None
+        raise ReviewError("删除失败，请检查目录权限或文件占用。") from None
 
 
 def listing(root, head):

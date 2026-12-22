@@ -244,6 +244,33 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(details["delta"]["total"], 1)
         return head, details, report.location(self.repo, head, "main")
 
+    def test_permanently_delete_inheritance_candidate_only(self):
+        head, _, current = self.rewrite()
+        current.parent.mkdir(parents=True, exist_ok=True)
+        current.write_bytes(b"current report")
+        sibling = self.output.with_name("another.json")
+        sibling.write_bytes(b"another report")
+        params = dict(path=str(self.repo), sha=head)
+
+        def candidates(previous=""):
+            result = app.handle("/api/guide/candidates", dict(params, previous=previous), "")
+            return {item["name"]: item for item in result["items"]}
+
+        item = candidates()["main"]
+        old = dict(path=params["path"], sha=item["head"], name=item["name"], stamp=item["stamp"])
+        self.output.write_bytes(self.output.read_bytes() + b"\n")
+        original = self.output.read_bytes()
+        with self.assertRaisesRegex(ReviewError, "刷新"):
+            app.handle("/api/guide/delete-permanently", old, "")
+        self.assertEqual(self.output.read_bytes(), original)
+        old["stamp"] = candidates(self.sha)["main"]["stamp"]
+        app.handle("/api/guide/delete-permanently", old, "")
+        self.assertEqual(set(candidates()), {"another"})
+        self.assertEqual(set(candidates(self.sha)), {"another"})
+        self.assertEqual(list(self.output.parent.iterdir()), [sibling])
+        self.assertEqual(current.read_bytes(), b"current report")
+        self.assertEqual(sibling.read_bytes(), b"another report")
+
     def test_inherit_requires_review_and_never_overwrites(self):
         head, info, target = self.rewrite()
         original = self.output.read_bytes()
@@ -331,7 +358,7 @@ class ReaderTests(unittest.TestCase):
         with self.assertRaises(ReviewError):
             report.new_path(self.repo, self.sha, "../elsewhere")
 
-    def test_delete_checks_revision_and_restore_never_overwrites(self):
+    def test_permanent_delete_checks_revision_and_requires_new_confirmation(self):
         self.write(self.doc)
         params = dict(path=str(self.repo), sha=self.sha, name="main")
         def entries():
@@ -341,21 +368,19 @@ class ReaderTests(unittest.TestCase):
         self.doc["report"]["title"] = "replaced by another writer"
         self.write(self.doc)
         with self.assertRaisesRegex(ReviewError, "刷新"):
-            app.handle("/api/guide/delete", params, "")
+            app.handle("/api/guide/delete-permanently", params, "")
         params["stamp"] = entries()[0]["stamp"]
         with self.assertRaises(ReviewError):
-            app.handle("/api/guide/delete", dict(params, name="../main"), "")
-        ticket = app.handle("/api/guide/delete", params, "")["ticket"]
-        self.assertEqual(entries(), [])
-        params["stamp"] = ticket
-        app.handle("/api/guide/restore", params, "")
+            app.handle("/api/guide/delete-permanently", dict(params, name="../main"), "")
+        for obsolete in ("/api/guide/delete", "/api/guide/restore"):
+            with self.assertRaisesRegex(ReviewError, "接口不存在"):
+                app.handle(obsolete, params, "")
         self.assertEqual(self.read()["report"]["title"], "replaced by another writer")
-        params["stamp"] = entries()[0]["stamp"]
-        params["stamp"] = app.handle("/api/guide/delete", params, "")["ticket"]
-        self.output.write_text("new copy")
-        with self.assertRaisesRegex(ReviewError, "同名"):
-            app.handle("/api/guide/restore", params, "")
-        self.assertEqual(self.output.read_text(), "new copy")
+        result = app.handle("/api/guide/delete-permanently", params, "")
+        self.assertEqual(result, {"deleted": "main"})
+        self.assertEqual(list(self.output.parent.iterdir()), [])
+        with self.assertRaisesRegex(ReviewError, "刷新"):
+            app.handle("/api/guide/delete-permanently", params, "")
 
     def test_untrusted_locations_and_wrong_revisions(self):
         for name in ("..", "C:\\file", "a/b"):

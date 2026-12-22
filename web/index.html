@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/reader.css">
   <link rel="stylesheet" href="/files.css">
   <script defer src="/app.js"></script>
+  <script defer src="/summaries.js"></script>
   <script defer src="/reader.js"></script>
   <script defer src="/lookup.js"></script>
   <script defer src="/files.js"></script>
@@ -101,7 +102,6 @@
             <button id="reloadGuide" class="link"><i data-icon="refresh"></i>刷新</button>
             <button id="deleteGuide" class="link" hidden>删除报告</button>
         </div>
-        <div id="guideUndo" hidden><span id="trashNote"></span><button id="restoreGuide" class="link">撤销删除</button></div>
         <div id="guideError" role="alert" hidden></div>
         <section id="guide" hidden>
           <article id="summary" aria-label="提交导读" tabindex="0" hidden></article>
@@ -133,19 +133,28 @@
           <div class="filebar"><i data-icon="spark"></i><b id="modelName"></b>
             <select id="editions" aria-label="切换摘要版本" hidden></select>
             <span id="usage"></span>
+            <span id="savedState"></span>
             <button class="link" id="copyResult" hidden><i data-icon="copy"></i>复制摘要</button>
+            <button class="link" id="deleteResult" hidden>删除摘要</button>
           </div>
+          <p id="historyNote" role="status" hidden></p>
           <article id="answer" aria-live="polite"></article>
         </section>
       </section>
     </main>
   </div>
+  <dialog id="deleteSummary" aria-labelledby="deleteSummaryTitle">
+    <h2 id="deleteSummaryTitle">永久删除这份摘要？</h2>
+    <p id="summaryTarget"></p>
+    <p>删除后无法撤销。其他摘要和报告都会保留。</p>
+    <div class="buttons"><button class="secondary" data-close>取消</button><button id="confirmSummary" class="primary danger">永久删除</button></div>
+  </dialog>
   <dialog id="deleteModal" aria-labelledby="deleteTitle">
-    <h2 id="deleteTitle">删除这份报告？</h2>
+    <h2 id="deleteTitle">永久删除这份报告？</h2>
     <p id="deleteTarget"></p>
-    <p>报告会移入本机的 .trash 目录。其他报告和 Git 文件保持不变。</p>
+    <p id="deleteHint"></p>
     <p id="deleteError" class="error" role="alert" hidden></p>
-    <div class="buttons"><button class="secondary" data-close>取消</button><button id="confirmDelete" class="primary">删除报告</button></div>
+    <div class="buttons"><button class="secondary" data-close>取消</button><button id="confirmDelete" class="primary danger">永久删除</button></div>
   </dialog>
   <dialog id="evidence" aria-label="核对 Git 源码">
     <h2>核对源码<button class="icon" data-close aria-label="关闭"><i data-icon="close"></i></button></h2>

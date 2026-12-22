@@ -39,6 +39,8 @@ progress::-webkit-progress-value { background:#3d64e9 }
 :is(.history-panel,#historyBody) form,.history-actions { display:flex; gap:14px; align-items:center; margin-top:10px }
 :is(.history-panel,#historyBody) :is(input,select) { font:13px var(--mono); width:100%; min-width:0; padding:6px 9px; border:1px solid #bdcbea; border-radius:6px; background:white }
 :is(.history-panel,#historyBody) form button { flex:none }
+.history-select { display:flex; align-items:center; gap:12px }
+.history-select .link { flex:none; color:#b33946 }
 .history-result { margin-top:12px }
 .history-result p { margin:3px 0; font-size:13px; color:var(--muted) }
 .history-result b { color:#21479c }

@@ -54,7 +54,7 @@ def candidates(path, sha, previous=""):
                 else:
                     continue
             for entry in sorted(entries, key=lambda e: int(e["stamp"].split("-")[0]), reverse=True):
-                items.append(dict(head=old, name=entry["name"], title=subject[:180], reason=reason,
+                items.append(dict(head=old, name=entry["name"], stamp=entry["stamp"], title=subject[:180], reason=reason,
                                   sameBase=parent == base))
         except (ReviewError, OSError, ValueError):
             if previous:

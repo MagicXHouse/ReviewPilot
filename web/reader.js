@@ -81,7 +81,7 @@ function flowLayers({nodes, edges}) {
 const reader = (() => {
   let manifest, documentData, pageId, currentName, stamp, requestId = 0;
   let evidence, claims, marks, progressKey, prompts, firstOpen = true;
-  let trash, deleting, busy = false, syncing = false;
+  let deleting, busy = false, syncing = false;
   let view = "guide", guideIndex, selectedNode, auditFilter = "checks";
   const all = (node, children) => { node.append(...children); return node; };
   function button(label, action, cls = "link") {
@@ -174,9 +174,8 @@ const reader = (() => {
     auditFilter = "checks";
     $("paper").replaceChildren();
     $("guideError").hidden = $("reportNames").hidden = $("reportCount").hidden = true;
-    $("deleteGuide").hidden = $("guideUndo").hidden = true;
+    $("deleteGuide").hidden = true;
     $("deleteModal").close();
-    trash = null;
     $("reportState").textContent = "";
     $("task").close();
     $("evidence").close();
@@ -200,7 +199,7 @@ const reader = (() => {
     $("mission").hidden = ai;
     $("payload").hidden = !ai;
     $("scopeLabel").textContent = !snapshot?.files.length ? "没有可预览的文本差异" : ai
-      ? "生成时将当前预览发送给 DeepSeek，不含历史回答 · " + fmt(snapshot.content.length) + " 字符"
+      ? "生成时向 DeepSeek 发送当前预览，不含历史回答 · " + fmt(snapshot.content.length) + " 字符 · 摘要自动保存到本机"
       : "本地差异 · 划选代码，可请 Agent 解释选区";
     document.body.classList.remove("reading");
     showOutline(false);
@@ -253,6 +252,8 @@ const reader = (() => {
     const heading = el("strong","查找可能相关的旧报告…");
     const pick = el("select");
     pick.setAttribute("aria-label","选择继承来源");
+    const remove = button("删除旧报告");
+    const selection = all(el("div",undefined,"history-select"),[pick,remove]);
     const manual = el("details");
     const search = el("input");
     search.placeholder = "输入旧提交 SHA（至少 7 位）";
@@ -262,11 +263,11 @@ const reader = (() => {
     form.onsubmit = e=>{ e.preventDefault(); find(search.value.trim()); };
     manual.append(el("summary","指定其他提交"),form);
     const pane = el("div",undefined,"history-result");
-    host.replaceChildren(heading,manual,pick,pane);
+    host.replaceChildren(heading,manual,selection,pane);
     const valid = id=>id===request && target===snapshot && host.isConnected && host.contains(pick);
-    async function find(previous) {
+    async function find(previous, preferred = origin) {
       const id = ++request;
-      pick.hidden = true;
+      selection.hidden = true;
       heading.textContent = "正在查找旧报告…";
       pane.replaceChildren();
       try {
@@ -277,9 +278,15 @@ const reader = (() => {
           return;
         }
         heading.textContent = "找到 "+items.length+" 份可能相关的报告";
-        pick.hidden = false;
+        selection.hidden = false;
         pick.replaceChildren(...items.map(v=>new Option(v.head.slice(0,10)+"  ·  "+v.name+"  ·  "+v.title)));
-        if (origin) pick.selectedIndex = Math.max(0,items.findIndex(v=>v.head===origin.head && v.name===origin.name));
+        if (preferred) pick.selectedIndex = Math.max(0,items.findIndex(v=>v.head===preferred.head && v.name===preferred.name));
+        remove.onclick = ()=>{
+          const item = items[pick.selectedIndex];
+          if (!item || item.head === target.sha || target !== snapshot) return;
+          confirmDeletion({path:params.path,sha:item.head,name:item.name,stamp:item.stamp},
+            item.title,()=>find(previous,item));
+        };
         pick.onchange = ()=>compare(items[pick.selectedIndex],cli);
         pick.onchange();
       } catch (e) {
@@ -369,7 +376,7 @@ const reader = (() => {
         try { preferred = localStorage.getItem(key); } catch { /* optional preference */ }
       }
       if (sourceVersion && !items.some(x=>x.name===preferred)) {
-        throw new Error("来源报告已移走，无法打开继承时的原件。");
+        throw new Error("找不到继承时的来源报告，文件可能已被删除。");
       }
       const selected = items.find(x => x.name === preferred)
         || items.find(x => x.name === "main") || items[0];
@@ -472,41 +479,39 @@ const reader = (() => {
   setTimeout(observe, 2600);
   $("reloadGuide").onclick = () => sync(true);
   $("reportNames").onchange = () => sync(true, $("reportNames").value);
-  $("deleteGuide").onclick = () => {
-    if (!currentName || !stamp || $("reportNames").value !== currentName) return;
-    deleting = {path:repo.path, sha:snapshot.sha, name:currentName, stamp};
-    $("deleteTarget").textContent = repo.name + " / " + snapshot.sha.slice(0,10) + " / " +
-      currentName + ".json" + (documentData ? "　·　" + documentData.report.title : "");
+  $("deleteModal").onclose = ()=>{ deleting = null; };
+  function confirmDeletion(target,title,refreshHistory) {
+    if (busy) return;
+    deleting = {target,viewed:snapshot,refreshHistory};
+    $("deleteTitle").textContent = refreshHistory ? "永久删除这份旧报告？" : "永久删除这份报告？";
+    $("deleteTarget").textContent = repo.name + " / " + target.sha.slice(0,10) + " / " +
+      target.name + ".json" + (title ? "　·　" + title : "");
+    $("deleteHint").textContent = refreshHistory
+      ? "删除后无法撤销。已继承的新报告会保留，但无法再打开这份旧报告或用它对比两版。"
+      : "删除后无法撤销。其他报告、摘要和 Git 文件都会保留。";
+    $("confirmDelete").disabled = false;
     $("deleteError").hidden = true;
     $("deleteModal").showModal();
+  }
+  $("deleteGuide").onclick = () => {
+    if (!currentName || !stamp || $("reportNames").value !== currentName) return;
+    confirmDeletion({path:repo.path,sha:snapshot.sha,name:currentName,stamp},documentData?.report.title);
   };
   $("confirmDelete").onclick = async () => {
     busy = $("confirmDelete").disabled = true;
-    const target = deleting;
+    const {target,viewed,refreshHistory} = deleting;
     try {
-      const {ticket} = await api("guide/delete",target);
-      if (target.sha !== snapshot?.sha || target.path !== repo?.path) return;
-      trash = {...target,stamp:ticket};
+      await api("guide/delete-permanently",target);
+      if (viewed !== snapshot || target.path !== repo?.path) return;
       $("deleteModal").close();
-      $("trashNote").textContent = target.name + ".json 已移入回收目录";
-      $("guideUndo").hidden = false;
+      if (refreshHistory) return refreshHistory();
       await sync(true);
     } catch (error) {
+      if (viewed !== snapshot) return;
       $("deleteError").hidden = false;
       $("deleteError").textContent = error.message;
-    } finally { busy = $("confirmDelete").disabled = false; }
-  };
-  $("restoreGuide").onclick = async () => {
-    const target = trash;
-    busy = $("restoreGuide").disabled = true;
-    try {
-      await api("guide/restore",target);
-      if (target !== trash) return;
-      trash = null;
-      $("guideUndo").hidden = true;
-      await sync(true,target.name);
-    } catch (error) { toast(error.message); }
-    finally { busy = $("restoreGuide").disabled = false; }
+      refreshHistory?.();
+    } finally { busy = false; }
   };
   $("guideTab").onclick = () => { enter(); sync(false); };
   $("auditTab").onclick = () => { enter("audit"); sync(false); };

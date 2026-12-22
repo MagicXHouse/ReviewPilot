@@ -11,13 +11,15 @@ import deepseek
 import inheritance
 import preferences
 import report
-from repository import ReviewError, history, preview
+import summaries
+from repository import ReviewError, history, preview, repository
 
 WEB = Path(__file__).resolve().parent / "web"
 ASSETS = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
           "/style.css": ("style.css", "text/css"), "/reader.css": ("reader.css", "text/css"),
           "/reader.js": ("reader.js", "text/javascript"),
           "/lookup.js": ("lookup.js", "text/javascript"),
+          "/summaries.js": ("summaries.js", "text/javascript"),
           "/files.js": ("files.js", "text/javascript"), "/files.css": ("files.css", "text/css"),
           "/tasks.json": ("tasks.json", "application/json")}
 
@@ -59,11 +61,15 @@ def handle(route, data, initial):
         return inheritance.inspect_source(field("path"), field("sha"), field("previous"), field("name"))
     if route == "/api/guides":
         return report.listing(field("path"), field("sha"))
+    if route == "/api/summaries":
+        return summaries.listing(field("path"), field("sha"))
+    # Old tabs promise undo. Their requests must never trigger permanent deletion.
+    if route == "/api/summary/delete-permanently":
+        return summaries.delete(field("path"), field("sha"), field("id"), field("stamp"))
     if route == "/api/guide":
         return report.load_report(field("path"), field("sha"), field("name"))
-    if route in ("/api/guide/delete", "/api/guide/restore"):
-        return report.archive(field("path"), field("sha"), field("name"), field("stamp"),
-                              restore=route.endswith("/restore"))
+    if route == "/api/guide/delete-permanently":
+        return report.delete(field("path"), field("sha"), field("name"), field("stamp"))
     if route == "/api/history":
         offset = data.get("offset", 0)
         if type(offset) is not int or not 0 <= offset <= 1_000_000:
@@ -75,7 +81,9 @@ def handle(route, data, initial):
             return snapshot
         if snapshot["digest"] != field("digest"):
             raise ReviewError("发送内容已变化，请重新选择提交并检查差异。")
-        return deepseek.explain(field("key"), field("model"), snapshot)
+        root = repository(field("path"))
+        reply = deepseek.explain(field("key"), field("model"), snapshot)
+        return summaries.save(root, snapshot, data.get("expanded") is True, reply)
     raise ReviewError("接口不存在。")
 
 

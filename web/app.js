@@ -27,8 +27,7 @@ for (const node of document.querySelectorAll("[data-icon]")) {
   node.replaceWith(svg);
 }
 
-let config, repo, snapshot, result, job, timer;
-const reports = new Map();
+let config, repo, snapshot, timer;
 let version = 0, expanded = false, apiKey = "", model = "", models = [];
 const fmt = n => n.toLocaleString("en-US");
 function el(tag, text, cls) {
@@ -178,7 +177,7 @@ async function selectCommit(sha, wide = false) {
     const isResize = snapshot?.sha === data.sha && wide !== expanded;
     snapshot = data;
     expanded = wide;
-    result = reports.get(data.digest)?.at(-1);
+    if (!isResize) window.summaryHistory?.reset();
     list();
     $("empty").hidden = true;
     $("review").hidden = false;
@@ -278,64 +277,15 @@ function tab(ai) {
     changedFiles.show(true);
     return;
   }
-  const editions = reports.get(snapshot.digest) || [];
-  const showEditions = !!result?.text && editions.length > 1;
-  $("modelName").hidden = showEditions;
-  $("modelName").textContent = result?.model || (job?.digest === snapshot.digest ? job.model : model) || "DeepSeek";
-  $("editions").hidden = !showEditions;
-  $("editions").replaceChildren(...editions.map((entry, i) =>
-    new Option("第 " + (i + 1) + " 次 · " + entry.model, String(i), false, entry === result)));
-  $("copyResult").hidden = !result?.text;
-  $("usage").textContent = result?.usage?.total_tokens ? fmt(result.usage.total_tokens) + " tokens" : "";
-  if (result?.text) render(result.text + (result.truncated ? "\n\n**模型输出达到长度上限，摘要不完整。**" : ""));
-  else if (result?.error) $("answer").replaceChildren(el("p", result.error, "error"));
-  else if (job?.digest === snapshot.digest) $("answer").replaceChildren(el("p", "DeepSeek 正在整理提交摘要…", "waiting"));
-  else $("answer").replaceChildren(el("p", snapshot.files.length
-    ? "点击「生成摘要」，快速了解这次提交改了什么、影响谁，以及最值得验证的一个场景。"
-    : "当前提交没有可用于生成摘要的文本差异。"));
-  $("answer").scrollTop = 0;
+  if (window.summaryHistory) summaryHistory.load();
+  else $("answer").textContent = "请重启 ReviewPilot 本地服务并刷新页面，以启用摘要保存。";
 }
 function updateRun() {
-  $("explain").disabled = !!job || !snapshot?.files.length;
-  $("runLabel").textContent = job ? "生成中…" : result?.text ? "重新生成" : "生成摘要";
-  $("explain").title = model ? "使用 " + model + " 生成独立摘要，不带入历史回答" : "先设置 DeepSeek 模型";
+  if (window.summaryHistory) summaryHistory.updateRun();
+  else $("explain").disabled = true;
 }
-$("editions").onchange = () => {
-  result = reports.get(snapshot.digest)[Number($("editions").value)];
-  tab(true);
-};
 $("diffTab").onclick = () => tab(false);
 $("aiTab").onclick = () => tab(true);
-$("copyResult").onclick = () => copy(result.text);
-$("explain").onclick = async () => {
-  if (job || !snapshot) return;
-  if ($("path").value !== repo.path) return showError("路径已修改，请按回车读取仓库后再生成摘要。");
-  if (!model) return settings();
-  const target = snapshot;
-  const previous = result;
-  job = {digest:target.digest, model};
-  result = null;
-  updateRun();
-  tab(true);
-  try {
-    const reply = await api("explain", {path:repo.path, sha:target.sha, expanded,
-      digest:target.digest, model, key:apiKey});
-    const editions = reports.get(target.digest) || [];
-    editions.push(reply);
-    reports.set(target.digest, editions);
-    if (target.digest === snapshot?.digest) result = reply;
-    else toast(target.sha.slice(0, 8) + " 摘要已生成，选回该提交即可查看。");
-  } catch (e) {
-    if (target.digest === snapshot?.digest) {
-      result = previous?.text ? previous : {error:e.message};
-      if (result.text) toast(e.message);
-    } else toast(e.message);
-  } finally {
-    job = null;
-    updateRun();
-    if (target.digest === snapshot?.digest && !$("analysis").hidden) tab(true);
-  }
-};
 
 // Keep the editable settings separate from the applied key and its model list.
 // Invalidate outstanding requests whenever the key changes or the dialog closes.

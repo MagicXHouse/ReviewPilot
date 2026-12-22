@@ -6,10 +6,8 @@
 #reloadGuide { margin-left:0 }
 #deleteGuide { color:#b33946 }
 #deleteGuide:hover { text-decoration:underline }
-#confirmDelete { background:#bf3640 }
 #deleteTarget { overflow-wrap:anywhere; color:var(--ink); font-weight:600 }
-#guideUndo { display:flex; align-items:center; gap:14px; margin-bottom:10px; padding:8px 12px; background:var(--pale); border-radius:6px; font-size:13px; overflow-wrap:anywhere }
-#reportBar[hidden] ~ :is(#guideUndo,#guideError) { display:none }
+#reportBar[hidden] ~ #guideError { display:none }
 #review:has(#diff:not([hidden])) #intro { padding:16px 0 6px }
 #review:has(#diff:not([hidden])) #title { margin:8px 0; font-size:18px }
 #review:has(#diff:not([hidden])) .scope { padding:0 0 10px }

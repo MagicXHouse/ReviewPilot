@@ -21,8 +21,26 @@ function questionOffset(text, item, version) {
 function questionBatch(items, rewrite, version) {
   return items.filter(q=>q.understood===rewrite).map(q=>({
     number:q.number, location:q.location, pageId:q.pageId, blockId:q.blockId, claimId:q.claimId,
+    ...(q.path && {path:q.path,previous:q.previous,part:q.part,head:q.head,base:q.base,ranges:q.ranges}),
     quote:q.quote, question:q.question, sourceVersion:q.version, reportChanged:q.version!==version
   }));
+}
+
+// Diff rows have independent line numbers. A selection may straddle a replacement or several hunks.
+function diffRanges(rows) {
+  const ranges = {};
+  for (const [field,side] of [["old","base"],["new","head"]]) {
+    const spans = [];
+    for (const row of rows) {
+      const n = Number(row.dataset[field]);
+      if (!n) continue;
+      const last = spans.at(-1);
+      if (last && n===last[1]+1) last[1] = n;
+      else spans.push([n,n]);
+    }
+    if (spans.length) ranges[side] = spans;
+  }
+  return ranges;
 }
 
 function remainingQuestions(items, receipt) {
@@ -36,24 +54,38 @@ const readingQuestions = (() => {
   const panel = $("questionList"), editor = $("questionEditor"), picker = $("textActions");
   const input = $("questionInput");
 
+  // A large diff can emit many selection changes while the pointer moves.
+  // drawDiff replaces the lines container whenever the patch changes.
+  const codeIndexes = new WeakMap();
   // Ignore controls. Inline glossary terms are buttons, but part of the sentence.
   function indexText(root) {
+    const lines = root===$("code") && root.firstElementChild;
+    if (lines && codeIndexes.has(lines)) return codeIndexes.get(lines);
     const walker = document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
     const spans = [];
     let text = "", group;
     for (let node=walker.nextNode(); node; node=walker.nextNode()) {
       const parent = node.parentElement;
-      if (parent.closest("button:not(.term),a,.badge,.refs,[hidden],.improve,.pager,.edition-bar")) continue;
-      const block = parent.closest("p,h2,h3,li,td,summary,pre") || parent;
+      if (!lines && parent.closest("button:not(.term),a,.badge,[hidden],.edition-bar")) continue;
+      const block = lines ? parent : parent.closest("p,h2,h3,li,td,summary,pre") || parent;
       if (group && group!==block) text += "\n";
       group = block;
       spans.push({node,start:text.length,end:text.length+node.length});
       text += node.data;
     }
-    return {text,spans};
+    const index = {text,spans};
+    if (lines) {
+      index.byNode = new Map(spans.map((item,i)=>[item.node,i]));
+      codeIndexes.set(lines,index);
+    }
+    return index;
+  }
+  function questionRoot(item) {
+    return item.view!=="diff" ? current.root : item.part==="code" ? $("code") : $("description");
   }
   function rangeFor(index,item) {
-    const start = questionOffset(index.text,item,version);
+    // The selected Git lines survive a rewrite of the report for the same comparison.
+    const start = questionOffset(index.text,item,item.part==="code" ? item.version : version);
     if (start<0) return null;
     const end = start+item.quote.length;
     const a = index.spans.find(s=>s.start<=start && start<s.end);
@@ -66,15 +98,20 @@ const readingQuestions = (() => {
   }
   function sameView(q) {
     return current && q.view===current.place.view && q.pageId===current.place.pageId &&
-      q.filter===current.place.filter;
+      q.filter===current.place.filter && (q.view!=="diff" ||
+        (q.path===current.place.path && q.base===current.place.base && q.head===current.place.head));
   }
   function highlight() {
     if (!globalThis.CSS?.highlights) return;
     CSS.highlights.delete("reading-question");
-    const visible = items.filter(q=>sameView(q) && q.version===version);
-    if (!visible.length) return;
-    const index = indexText(current.root);
-    CSS.highlights.set("reading-question",new Highlight(...visible.map(q=>rangeFor(index,q)).filter(Boolean)));
+    const indexes = new Map(), ranges = [];
+    for (const item of items.filter(sameView)) {
+      const root = questionRoot(item);
+      if (!indexes.has(root)) indexes.set(root,indexText(root));
+      const range = rangeFor(indexes.get(root),item);
+      if (range) ranges.push(range);
+    }
+    if (ranges.length) CSS.highlights.set("reading-question",new Highlight(...ranges));
   }
   function dismiss() {
     picker.hidden = true;
@@ -93,8 +130,15 @@ const readingQuestions = (() => {
     const range = sel.getRangeAt(0);
     const {root,place} = current;
     if (!root.contains(range.commonAncestorContainer) || root.closest("[hidden]")) return;
-    const index = indexText(root);
-    const nodes = index.spans.filter(s=>range.intersectsNode(s.node));
+    const area = place.view==="diff" ? [$("code"),$("description")].find(n=>n.contains(range.commonAncestorContainer)) : root;
+    if (place.view==="diff" && area!==$("code")) $("diffTools").hidden = true;
+    if (!area) return;
+    const index = indexText(area);
+    const a = index.byNode?.get(range.startContainer), b = index.byNode?.get(range.endContainer);
+    const candidates = a===undefined || b===undefined ? index.spans : index.spans.slice(a,b+1);
+    const nodes = candidates.filter(s=>range.intersectsNode(s.node) &&
+      !(s.node===range.endContainer && range.endOffset===0) &&
+      !(s.node===range.startContainer && range.startOffset===s.node.length));
     if (!nodes.length) return;
     const first = nodes[0], last = nodes.at(-1);
     const anchor = questionAnchor(index.text,
@@ -106,7 +150,20 @@ const readingQuestions = (() => {
     pending = {...place,...anchor,version,understood:false,
       claimId:parent.closest("[data-claim]")?.dataset.claim,
       blockId:parent.closest("[data-block]")?.dataset.block};
-    const editPassage = !parent.closest("pre,code") && current.matchEdit?.(pending);
+    if (place.view==="diff") {
+      const code = area===$("code");
+      pending.part = code ? "code" : "description";
+      let detail = "修改说明";
+      if (code) {
+        const rows = nodes.map(s=>s.node.parentElement.closest(".row")).filter(Boolean);
+        pending.ranges = diffRanges(rows);
+        if (!Object.keys(pending.ranges).length) return dismiss();
+        detail = Object.entries(pending.ranges).map(([side,spans])=>
+          (side==="base" ? "旧 " : "新 ")+spans.map(([a,b])=>a===b ? "L"+a : "L"+a+"–"+b).join(",")).join(" · ");
+      }
+      pending.location = place.path+" · "+detail;
+    }
+    const editPassage = pending.part!=="code" && !parent.closest("pre,code") && current.matchEdit?.(pending);
     $("editSelection").hidden = !editPassage;
     $("editSelection").onclick = ()=>{
       dismiss();
@@ -172,8 +229,8 @@ const readingQuestions = (() => {
   }
   function locate(item) {
     panel.close();
-    if (!jump(item) || !sameView(item)) return toast("当前报告中已找不到这个章节，原文快照仍保留在疑问中。");
-    const range = rangeFor(indexText(current.root),item);
+    if (!jump(item) || !sameView(item)) return toast("当前报告中已找不到原位置，原文快照仍保留在疑问中。");
+    const range = rangeFor(indexText(questionRoot(item)),item);
     if (!range) return toast("原文位置已变化，请对照疑问中的原文快照。");
     const start = range.startContainer.parentElement;
     for (let p=start;p && p!==current.root;p=p.parentElement) if (p.tagName==="DETAILS") p.open = true;
@@ -182,11 +239,11 @@ const readingQuestions = (() => {
   function draw() {
     const cards = $("questionCards");
     cards.replaceChildren();
-    if (!items.length) cards.append(el("p","选中导读、精读或核查清单里的文字，点「添加疑问」。","questions-empty"));
+    if (!items.length) cards.append(el("p","选中 AI 摘要、文件修改说明或代码，点「添加疑问」。","questions-empty"));
     for (const item of items) {
       const card = el("section",undefined,"question-card");
       card.append(link("#"+item.number+"　"+item.location,()=>locate(item)));
-      if (item.version!==version) card.append(el("small","报告已更新 · 以下为原文快照","old-quote"));
+      if (item.part!=="code" && item.version!==version) card.append(el("small","报告已更新 · 以下为原文快照","old-quote"));
       card.append(el("blockquote",item.quote),el("p",item.question));
       const actions = el("div",undefined,"question-actions");
       const label = el("label"), check = el("input");
@@ -218,10 +275,11 @@ const readingQuestions = (() => {
     $("askQuestions").textContent = "复制解答任务 · "+waiting;
     $("rewriteQuestions").textContent = "复制改写任务 · "+understood;
     $("askQuestions").disabled = !waiting;
-    $("rewriteQuestions").disabled = !understood || !$("guideError").hidden;
+    $("rewriteQuestions").disabled = !understood || !version || !$("guideError").hidden;
     $("clearUnderstood").hidden = !understood;
     $("questionStatus").textContent = unsaved ? "无法保存到本机，刷新后可能丢失。" :
-      !$("guideError").hidden ? "当前报告校验失败，请先修复再改写。" : "";
+      !$("guideError").hidden ? "当前报告校验失败，请先修复再改写。" :
+      !version ? "可直接解答代码疑问。生成报告后才能改写文件说明。" : "";
   }
   $("questions").onclick = ()=>{
     dismiss();

@@ -9,12 +9,22 @@ const changedFiles = (() => {
     large:"超过文本预览的文件数量或路径预算，下面仅展示统计。"};
   let changes = [], entries = [], visible = [], patches = new Map(), ratings = new Map();
   let index = 0, filter = "all", range = false, manual = false, active = false;
-  let drawn;
+  let drawn, expanded = false;
 
-  function load(data, sameCommit) {
+  function load(data, sameCommit, wide = false) {
+    expanded = wide;
+    const {sensitive, binary, large} = data.skipped;
+    const issues = [sensitive && "已隐藏 " + sensitive + " 个敏感文件",
+      binary && binary + " 个二进制文件", large && large + " 个文件仅显示统计",
+      data.partial && data.partial + " 个文件的差异被截断"].filter(Boolean);
+    $("omissions").hidden = !issues.length;
+    $("omissions").textContent = issues.join(" · ");
+    $("expand").hidden = !wide && !data.partial;
+    $("expand").textContent = wide ? "恢复精简范围" : "扩大预览范围";
     changes = data.changes;
     patches = new Map(data.files.map(f=>[f.path,f]));
     if (!sameCommit) {
+      $("priorityFilters").hidden = true;
       filter = "all";
       $("fileFilter").value = "";
       ratings = new Map();
@@ -26,7 +36,9 @@ const changedFiles = (() => {
   function attach(guide) {
     ratings = new Map((guide?.report.fileReviews || []).map(item=>[item.path,item]));
     range = guide?.snapshot.compareMode==="range";
-    if (!ratings.size && filter !== "unknown") filter = "all";
+    const ranked = [...ratings.values()].some(item=>item.priority);
+    $("priorityFilters").hidden = !ranked;
+    if (!ranked || !changes.some(f=>key(f)===filter)) filter = "all";
     refreshFiles(manual);
   }
   function show(value) {
@@ -41,7 +53,9 @@ const changedFiles = (() => {
   }
   function key(f) { return ratings.get(f.path)?.priority || "unknown"; }
   function badge(f) {
-    return el("span",priority[key(f)],"importance " + key(f));
+    const b = el("span",priority[key(f)],"importance " + key(f));
+    b.hidden = $("priorityFilters").hidden;
+    return b;
   }
   function stats(f) {
     const row = el("span",undefined,"fileStats");
@@ -56,7 +70,8 @@ const changedFiles = (() => {
     const options = entries.map(f=>{
       const option = new Option("",f.path);
       const text = f.path + (patches.get(f.path)?.clipped ? "  [片段]" : "");
-      option.append(badge(f)," ",stats(f)," ",el("span",text,"filePath"));
+      if (!$("priorityFilters").hidden) option.append(badge(f)," ");
+      option.append(stats(f)," ",el("span",text,"filePath"));
       return option;
     });
     if (CSS.supports("appearance:base-select")) {
@@ -121,19 +136,21 @@ const changedFiles = (() => {
       info.append(el("span","切换重要度或清空文件搜索后继续。"));
       drawn = null;
       drawDiff(null);
+      reader.showFile(null);
       return;
     }
     $("fileRows").children[i].classList.add("current");
     scrollActive();
     info.append(badge(f),stats(f));
     if (f.previous) info.append(el("span","原路径　"+f.previous));
-    if (range) info.append(el("span","重要度来自跨提交报告，行数仅统计当前提交。","rangeInfo"));
-    if (ratings.has(f.path)) info.append(el("span",ratings.get(f.path).reason,"whyFile"));
+    if (range) info.append(el("span","按报告指定的提交范围比较","rangeInfo"));
+    if (ratings.get(f.path)?.reason && !ratings.get(f.path).description) info.append(el("span","旧版评级 · "+ratings.get(f.path).reason,"whyFile"));
     if (f.skipped) info.append(el("span",skip[f.skipped]));
     const patch = patches.get(f.path);
     // Keep the selected lines and scroll position when only the rating changes.
     if (!patch || patch !== drawn) drawDiff(patch);
     drawn = patch;
+    reader.showFile(f);
   }
 
   $("fileFilter").oninput = ()=>rebuild(visible[index]?.path);
@@ -149,9 +166,10 @@ const changedFiles = (() => {
   function openPath(path) {
     if (!entries.some(f=>f.path===path)) return;
     selectPath(path);
-    tab(false);
+    reader.enter("diff");
+    return true;
   }
   $("prev").onclick = ()=>pick(index-1);
   $("next").onclick = ()=>pick(index+1);
-  return {show,load,attach,openPath, current:()=>visible[index]};
+  return {show,load,attach,openPath, expanded:()=>expanded, current:()=>visible[index]};
 })();

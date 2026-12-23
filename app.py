@@ -11,15 +11,13 @@ import deepseek
 import inheritance
 import preferences
 import report
-import summaries
-from repository import ReviewError, history, preview, repository
+from repository import ReviewError, history, preview
 
 WEB = Path(__file__).resolve().parent / "web"
 ASSETS = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
           "/style.css": ("style.css", "text/css"), "/reader.css": ("reader.css", "text/css"),
           "/reader.js": ("reader.js", "text/javascript"),
           "/lookup.js": ("lookup.js", "text/javascript"),
-          "/summaries.js": ("summaries.js", "text/javascript"),
           "/questions.js": ("questions.js", "text/javascript"),
           "/personal.js": ("personal.js", "text/javascript"),
           "/files.js": ("files.js", "text/javascript"), "/files.css": ("files.css", "text/css"),
@@ -62,7 +60,7 @@ def handle(route, data, initial):
         return value
 
     if route == "/api/config":
-        return dict(repo=initial, prompt=deepseek.PROMPT, **preferences.status())
+        return dict(repo=initial, **preferences.status())
     if route == "/api/settings/save":
         return preferences.save(field("key"), field("model"))
     if route == "/api/settings/clear":
@@ -92,11 +90,6 @@ def handle(route, data, initial):
         return inheritance.inspect_source(field("path"), field("sha"), field("previous"), field("name"))
     if route == "/api/guides":
         return report.listing(field("path"), field("sha"))
-    if route == "/api/summaries":
-        return summaries.listing(field("path"), field("sha"))
-    # Old tabs promise undo. Their requests must never trigger permanent deletion.
-    if route == "/api/summary/delete-permanently":
-        return summaries.delete(field("path"), field("sha"), field("id"), field("stamp"))
     if route == "/api/guide":
         return report.load_report(field("path"), field("sha"), field("name"))
     if route == "/api/guide/personal":
@@ -109,15 +102,8 @@ def handle(route, data, initial):
         if type(offset) is not int or not 0 <= offset <= 1_000_000:
             raise ReviewError("提交页码无效。")
         return history(field("path"), offset, field("tip"), field("branchRef"))
-    if route in ("/api/preview", "/api/explain"):
-        snapshot = preview(field("path"), field("sha"), data.get("expanded") is True)
-        if route == "/api/preview":
-            return snapshot
-        if snapshot["digest"] != field("digest"):
-            raise ReviewError("发送内容已变化，请重新选择提交并检查差异。")
-        root = repository(field("path"))
-        reply = deepseek.explain(field("key"), field("model"), snapshot)
-        return summaries.save(root, snapshot, data.get("expanded") is True, reply)
+    if route == "/api/preview":
+        return preview(field("path"), field("sha"), data.get("expanded") is True, field("base"))
     raise ReviewError("接口不存在。")
 
 

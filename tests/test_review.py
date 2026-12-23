@@ -10,8 +10,11 @@ from urllib.error import HTTPError
 import app
 import deepseek
 import preferences
-import report
 import repository as repo
+
+
+def patch_text(data):
+    return "\n".join(f["patch"] for f in data["files"])
 
 
 class GitTests(unittest.TestCase):
@@ -20,12 +23,6 @@ class GitTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name).resolve()
         self.path = str(self.root)
-        # Use a separate temporary directory so tests never write to the user's reports.
-        saved = tempfile.TemporaryDirectory(prefix="pilot summaries ")
-        self.addCleanup(saved.cleanup)
-        store = patch.object(report, "STORE", Path(saved.name).resolve())
-        store.start()
-        self.addCleanup(store.stop)
         self.git("init", "-b", "main")
         self.git("config", "user.name", "Tester")
         self.git("config", "user.email", "test@example.org")
@@ -60,9 +57,9 @@ class GitTests(unittest.TestCase):
         self.assertIsNone(stats["代码/data.bin"]["added"])
         self.assertEqual(stats["代码/.env.local"]["skipped"], "sensitive")
         self.assertEqual(stats["代码/main file.ts"]["status"], "A")
-        self.assertIn("const old", data["content"])
+        self.assertIn("const old", patch_text(data))
         for value in ("NOT_FOR_MODEL", "UNCOMMITTED", "UNTRACKED", self.path):
-            self.assertNotIn(value, data["content"])
+            self.assertNotIn(value, patch_text(data))
         self.assertEqual(repo.history(str(source))["commits"][0]["sha"], sha)
 
     def test_per_file_stats_and_rename(self):
@@ -99,8 +96,8 @@ class GitTests(unittest.TestCase):
         data = repo.preview(self.path, log["commits"][0]["sha"])
         self.assertEqual(len(data["parents"]), 2)
         self.assertEqual(data["parents"][0], parent)
-        self.assertNotIn("main-code", data["content"])
-        self.assertIn("topic-code", data["content"])
+        self.assertNotIn("main-code", patch_text(data))
+        self.assertIn("topic-code", patch_text(data))
         with patch.object(repo, "PAGE", 2):
             first = repo.history(self.path)
             second = repo.history(self.path, 2, first["commits"][0]["sha"])
@@ -120,7 +117,7 @@ class GitTests(unittest.TestCase):
         self.assertEqual(data["changes"][-1]["skipped"], "large")
         self.assertEqual(data["changes"][-1]["added"], 1)
         self.assertEqual(data["changes"][0]["skipped"], "sensitive")
-        self.assertNotIn("NOT_FOR_MODEL", data["content"])
+        self.assertNotIn("NOT_FOR_MODEL", patch_text(data))
 
     def test_truncation_and_exact_preview(self):
         (self.root / "a.py").write_text("line\n" * 400)
@@ -131,72 +128,30 @@ class GitTests(unittest.TestCase):
             full = repo.preview(self.path, sha, True)
             self.assertEqual(short["partial"], 1)
             self.assertEqual(full["partial"], 0)
-            self.assertIn("+bbb", short["content"])
-            request = dict(path=self.path, sha=sha, digest=short["digest"], expanded=True,
-                           key="test", model="deepseek-test")
-            reply = {"choices": [{"message": {"content": "导读"}}]}
-            with patch.object(deepseek, "request", return_value=reply) as remote:
-                with self.assertRaises(repo.ReviewError):
-                    app.handle("/api/explain", request, "")
-                remote.assert_not_called()
-                request["digest"] = full["digest"]
-                response = app.handle("/api/explain", request, "")
-                self.assertEqual(response["text"], "导读")
-                self.assertEqual(remote.call_args.args[1]["messages"][1]["content"], full["content"])
+            self.assertIn("+bbb", patch_text(short))
+            self.assertNotIn("content",short)
+            self.assertNotIn("digest",short)
+            self.assertEqual(app.handle("/api/preview",dict(path=self.path, sha=sha, expanded=True), ""),full)
 
     @patch("deepseek.request")
-    def test_saved_summaries_delete_only_the_confirmed_version(self, remote):
-        (self.root / "story.txt").write_text("PRIVATE_DIFF\n")
-        head = self.commit("sample")
-        params = dict(path=self.path, sha=head)
-        remote.return_value = {"choices": [{"message": {"content": "saved answer"}}],
-                               "usage": {"total_tokens": 42, "other": "PRIVATE_USAGE"}}
-        def create(expanded):
-            snapshot = repo.preview(self.path, head, expanded)
-            return app.handle("/api/explain", dict(params, key="PRIVATE_KEY", model="test",
-                              digest=snapshot["digest"], expanded=expanded), "")
-
-        first, second = create(False), create(True)
-        self.assertNotEqual(first["id"], second["id"])
-        def history():
-            return app.handle("/api/summaries", params, "")["entries"]
-
-        self.assertEqual(history(), [first, second])
-        self.assertEqual(report.listing(self.root, head)["entries"], [])
-        stored = report.folder(self.root, head) / "summaries" / (first["id"] + ".json")
-        self.assertNotIn("PRIVATE_", stored.read_text(encoding="utf-8"))
-        (stored.parent / ("e"*32 + ".json")).write_text("{")
-        self.assertEqual(app.handle("/api/summaries", params, "")["skipped"], 1)
-        (self.root / "story.txt").write_text("different")
-        other = self.commit("other")
-        self.assertEqual(app.handle("/api/summaries", dict(params,sha=other), "")["entries"], [])
-        target = dict(params, id=first["id"], stamp=first["stamp"])
-        for invalid in (dict(id="../main"), dict(stamp="stale"), dict(sha=other)):
-            with self.assertRaises(repo.ReviewError):
-                app.handle("/api/summary/delete-permanently", {**target, **invalid}, "")
-        for obsolete in ("/api/summary/delete", "/api/summary/restore"):
+    def test_old_summary_endpoints_never_send_patches(self, remote):
+        for route in ("/api/explain", "/api/summaries", "/api/summary/delete-permanently"):
             with self.assertRaisesRegex(repo.ReviewError, "接口不存在"):
-                app.handle(obsolete, target, "")
-        others = set(stored.parent.iterdir()) - {stored}
-        result = app.handle("/api/summary/delete-permanently", target, "")
-        self.assertEqual(result, {"deleted": first["id"]})
-        self.assertEqual(set(stored.parent.iterdir()), others)
-        self.assertEqual(history(), [second])
-        self.assertEqual(remote.call_count, 2)
+                app.handle(route, dict(path=self.path, key="test"), "")
+        self.assertNotIn("prompt", app.handle("/api/config", {}, ""))
+        remote.assert_not_called()
 
-    @patch("deepseek.request")
-    def test_storage_failure_does_not_lose_or_repeat_answer(self, remote):
-        (self.root / "file").write_text("sample")
-        head = self.commit("sample")
-        params = dict(path=self.path, sha=head, digest=repo.preview(self.path, head)["digest"],
-                      key="unit-test", model="test")
-        remote.return_value = {"choices": [{"message": {"content": "keep this answer"}}]}
-        with patch("summaries.os.replace", side_effect=PermissionError):
-            result = app.handle("/api/explain", params, "")
-        self.assertIn("saveError", result)
-        self.assertEqual(result["text"], "keep this answer")
-        remote.assert_called_once()
-        self.assertEqual(app.handle("/api/summaries", params, "")["entries"], [])
+    def test_file_view_can_match_the_active_report_range(self):
+        (self.root / "a").write_text("a")
+        base = self.commit("first")
+        (self.root / "b").write_text("b")
+        self.commit("second")
+        (self.root / "c").write_text("c")
+        head = self.commit("third")
+        data = app.handle("/api/preview",dict(path=self.path, sha=head, base=base), "")
+        self.assertEqual([f["path"] for f in data["changes"]],["b","c"])
+        with self.assertRaises(repo.ReviewError):
+            repo.preview(self.path,base,base=head)
 
     def test_invalid_revision_and_empty_repo(self):
         with self.assertRaises(repo.ReviewError):
@@ -299,20 +254,13 @@ class DeepSeekTests(unittest.TestCase):
             with self.assertRaises(repo.ReviewError):
                 app.handle("/api/models", {"key": "two"}, "")
         with self.assertRaises(repo.ReviewError):
-            deepseek.explain("two", "", {"files": [{}], "content": "diff"})
+            deepseek.lookup("two", "", "syntax", "x", "", "")
 
     @patch("deepseek.request")
-    def test_each_explanation_has_independent_messages(self, remote):
-        remote.return_value = {"choices": [{"message": {"content": "previous answer"}}]}
-        for model, material in (("first", "change A"), ("second", "change A"), ("second", "change B")):
-            deepseek.explain("key", model, {"files": [{}], "content": material})
-            payload = remote.call_args.args[1]
-            self.assertEqual(payload["model"], model)
-            self.assertEqual(payload["messages"], [
-                {"role": "system", "content": deepseek.PROMPT},
-                {"role": "user", "content": material},
-            ])
-        self.assertEqual(remote.call_count, 3)
+    def test_lookup_rejects_whole_commit_mode(self, remote):
+        with self.assertRaises(repo.ReviewError):
+            deepseek.lookup("key","model","summary","diff","","")
+        remote.assert_not_called()
 
     @patch("preferences.os.environ", {"DEEPSEEK_API_KEY": "unit-test-key"})
     @patch("deepseek.urllib.request.build_opener")
@@ -326,11 +274,11 @@ class DeepSeekTests(unittest.TestCase):
         self.assertIsNone(req.data)
         send.return_value = io.BytesIO(
             b'{"choices":[{"message":{"content":"ok"},"finish_reason":"length"}]}')
-        response = deepseek.explain("tab-key", "deepseek-flash", {"content": "diff", "files": [{}]})
+        response = deepseek.lookup("tab-key", "deepseek-flash", "background", "x()", "", "")
         req = send.call_args.args[0]
         self.assertEqual(req.full_url, "https://api.deepseek.com/chat/completions")
         self.assertEqual(req.get_header("Authorization"), "Bearer tab-key")
-        self.assertEqual(json.loads(req.data)["messages"][1]["content"], "diff")
+        self.assertEqual(json.loads(json.loads(req.data)["messages"][1]["content"])["code"], "x()")
         self.assertTrue(response["truncated"])
         self.assertNotIn("unit-test-key", str(app.handle("/api/config", {}, "")))
 

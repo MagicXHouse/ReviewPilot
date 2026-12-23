@@ -6,90 +6,137 @@
     "compareMode": "commit"
   },
   "sources": [
-    {"id": "old", "side": "base", "path": "src/discount.ts", "lines": [8, 10]},
-    {"id": "new", "side": "head", "path": "src/discount.ts", "lines": [8, 10]}
+    {
+      "id": "old",
+      "side": "base",
+      "path": "src/discount.ts",
+      "lines": [
+        8,
+        10
+      ]
+    },
+    {
+      "id": "new",
+      "side": "head",
+      "path": "src/discount.ts",
+      "lines": [
+        8,
+        10
+      ]
+    }
   ],
   "report": {
     "type": "report",
     "title": "满额优惠包含门槛金额",
-    "background": {
-      "scenario": "顾客看到“满 100 元打折”，凑到正好 100 元，结账时却没有折扣。",
-      "scope": "用整元订单说明优惠门槛。退款后如何重新结算还要单独核对。"
-    },
-    "glossary": [
-      {"term": "优惠门槛", "aliases": ["门槛金额"], "definition": "订单享受折扣所需达到的最低金额。", "example": "满 100 元打折，门槛就是 100 元。"}
-    ],
     "fileReviews": [
-      {"path":"src/discount.ts","priority":"high","reason":"订单刚好 100 元时优惠发生变化，请对照活动规则确认门槛是否包含等号。"}
+      {
+        "path": "src/discount.ts",
+        "description": "结账时决定订单能否打折。比较金额时把等于门槛的情况也算进去，刚好满 100 元的顾客现在可以享受优惠。"
+      }
     ],
-    "lead": ["boundary"],
+    "lead": [
+      "boundary"
+    ],
     "brief": {
-      "plan": [{"label": "怎么算满额", "claim": "rule"}],
-      "example": {"input": "同一场满 100 元打折的活动，分别下 99、100、101 元三笔订单。", "claim": "orders"},
-      "decisions": [{
-        "question": "是否有要求严格超过门槛的活动共用这段判断？",
-        "claim": "limit",
-        "suggestion": "请核对生效中的活动文案。若两种规则并存，按活动配置区分等号的处理。",
-        "page": "threshold"
-      }]
+      "plan": [
+        {
+          "label": "怎么算满额",
+          "claim": "rule"
+        }
+      ],
+      "example": {
+        "input": "同一场满 100 元打折的活动，分别下 99、100、101 元三笔订单。",
+        "claim": "orders"
+      },
+      "decisions": [
+        {
+          "question": "是否有要求严格超过门槛的活动共用这段判断？",
+          "claim": "limit",
+          "suggestion": "请核对生效中的活动文案。若两种规则并存，按活动配置区分等号的处理。"
+        }
+      ]
     },
-    "readingPath": [
-      {"pages":["threshold"],"bridge":"先看金额比较多出的等号，再用 99、100、101 元验证只有门槛本身的结果变化。"}
-    ],
     "claims": [
       {
         "id": "boundary",
         "kind": "fact",
-        "text": "以前顾客把订单凑到活动写明的门槛，结账时仍然没有折扣。这次让刚好满额的订单也能享受优惠。",
-        "refs": ["new", "old"]
-      },
-      {
-        "id": "edge",
-        "kind": "derivation",
-        "text": "去掉等号，100 元订单就会和 99 元订单一样错过折扣，101 元仍打折。",
-        "refs": ["old", "new"]
+        "text": "让订单正好达到活动门槛时也享受折扣。",
+        "refs": [
+          "new",
+          "old"
+        ]
       },
       {
         "id": "limit",
         "kind": "inference",
         "text": "如果严格要求超过 100 元的活动也经过这里，正好 100 元的订单会多拿一次折扣。",
-        "refs": ["new"]
+        "refs": [
+          "new"
+        ]
       },
       {
-        "id": "rule", "kind": "fact", "text": "结账时比较订单金额和活动门槛。以前只有金额更高才通过，现在相等也通过。", "refs": ["old", "new"]
+        "id": "rule",
+        "kind": "fact",
+        "text": "结账时比较订单金额和活动门槛。以前只有金额更高才通过，现在相等也通过。",
+        "refs": [
+          "old",
+          "new"
+        ]
       },
       {
-        "id": "orders", "kind": "derivation", "text": "只有 100 元这笔从不打折变成打折。99 元仍不打折，101 元仍打折。", "refs": ["old", "new"]
-      }
-    ],
-    "pages": [
+        "id": "orders",
+        "kind": "derivation",
+        "text": "只有 100 元这笔从不打折变成打折。99 元仍不打折，101 元仍打折。",
+        "refs": [
+          "old",
+          "new"
+        ]
+      },
       {
-        "id": "threshold",
-        "kind": "detail",
-        "title": "刚好满额",
-        "context": {"role": "决定这笔订单是否享受优惠。", "audience": "修改结算规则或核对实付金额时读这一章。"},
-        "primer": {
-          "title": "订单金额怎样变成折扣资格？",
-          "steps": [
-            {"label": "顾客凑单", "action": "把金额凑到 100 元。"},
-            {"label": "结算时比较", "action": "拿 100 元和优惠门槛比较，相等也算满足。"}
-          ],
-          "example": "只试 101 元会漏掉问题。正好 100 元才能区分新旧规则。", "claim": "boundary"
-        },
-        "handoff": "先用一笔刚好达到门槛的订单确认优惠规则，再比较相差一元的两笔订单。",
-        "question": "订单正好 100 元，折扣会生效吗？",
-        "design": {
-          "problem": "满 100 元和超过 100 元只差一笔临界订单，平时挑大额订单试不出来。",
-          "decision": "boundary", "counterexample": "edge", "tradeoff": "limit", "check": "verify"
-        },
-        "blocks": [
-          {"id": "comparison", "type": "diff", "before": "old", "after": "new", "claim": "boundary"},
-          {"id": "verify", "type": "check", "claim": "boundary", "question": "满 100 元打折的规则只改变刚好 100 元的订单吗？",
-           "review": {"priority": "high", "reason": "门槛判断错一元就会改变订单实付金额。"},
-           "action": "分别输入 99、100 和 101 元，观察折扣分支。", "expect": "只有 100 元这一组的结果应当变化。"}
+        "id": "why",
+        "kind": "fact",
+        "text": "以前顾客看到“满 100 元打折”，凑到正好 100 元，结账时却拿不到优惠。",
+        "refs": [
+          "old",
+          "new"
+        ]
+      },
+      {
+        "id": "api",
+        "kind": "fact",
+        "text": "优惠判断的参数和返回类型不变，调用方无需改动。",
+        "refs": [
+          "old",
+          "new"
+        ]
+      },
+      {
+        "id": "effect",
+        "kind": "derivation",
+        "text": "使用这个判断的活动都会包含刚好满额的订单。金额高于或低于门槛时，结果与以前一致。",
+        "refs": [
+          "old",
+          "new"
+        ]
+      },
+      {
+        "id": "proof",
+        "kind": "derivation",
+        "text": "以上结果按金额条件推演，尚未运行结账测试。",
+        "refs": [
+          "old",
+          "new"
         ]
       }
     ],
-    "gaps": []
+    "pages": [],
+    "gaps": [],
+    "overview": {
+      "background": "why",
+      "knowledge": [],
+      "interfaces": "api",
+      "impact": "effect",
+      "verification": "proof"
+    }
   }
 }

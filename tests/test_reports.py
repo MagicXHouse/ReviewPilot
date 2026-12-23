@@ -17,12 +17,13 @@ EXAMPLE = report.HOME / "skills/reviewpilot/references/minimal.json"
 
 
 def sample():
-    return json.loads(EXAMPLE.read_text(encoding="utf-8"))
+    return json.loads(Path(__file__).with_name("legacy.json").read_text(encoding="utf-8"))
 
 
 class ContractTests(unittest.TestCase):
     def test_example_and_cli_schema(self):
         protocol.validate(sample())
+        protocol.validate(json.loads(EXAMPLE.read_text(encoding="utf-8")))
         self.assertEqual(json.loads(json.dumps(protocol.SCHEMA)), protocol.SCHEMA)
 
     def test_reading_path_matches_the_complete_chapter_order(self):
@@ -200,6 +201,39 @@ class ReaderTests(unittest.TestCase):
 
     def read(self):
         return app.handle("/api/guide", dict(path=str(self.repo), sha=self.sha, name="main"), "")
+
+    def test_summary_without_chapters_requires_bound_claims_and_complete_descriptions(self):
+        doc = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+        doc["snapshot"] = self.doc["snapshot"]
+        self.write(doc)
+        self.assertEqual(self.read()["report"]["pages"], [])
+        for key in ("knowledge", "background", "interfaces", "impact", "verification"):
+            invalid = copy.deepcopy(doc)
+            invalid["report"]["overview"][key] = ["missing"] if key=="knowledge" else "missing"
+            with self.assertRaisesRegex(ReviewError, "overview"):
+                protocol.validate(invalid)
+        for items in ([], [dict(path="src/discount.ts", priority="low", reason="旧版")],
+                      [dict(path="src/discount.ts", description=" ")], [dict(path="wrong", description="wrong")]):
+            invalid = copy.deepcopy(doc)
+            invalid["report"]["fileReviews"] = items
+            self.write(invalid)
+            with self.assertRaises(ReviewError):
+                self.read()
+        del doc["report"]["overview"]
+        with self.assertRaisesRegex(ReviewError,"overview"):
+            protocol.validate(doc)
+
+    def test_personal_file_notes_leave_the_public_report_untouched(self):
+        doc = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+        doc["snapshot"] = self.doc["snapshot"]
+        self.write(doc)
+        version = self.read()["version"]
+        draft = report.make_draft(self.output,version,personal="c"*32)
+        doc["report"]["fileReviews"][0]["description"] = "更简短。"
+        draft.write_text(json.dumps(doc))
+        result = report.apply_draft(self.repo,self.sha,"main",draft,personal="c"*32)
+        self.assertEqual(json.loads(result.read_bytes()),doc)
+        self.assertEqual(self.read()["version"],version)
 
     def test_end_to_end(self):
         self.write(self.doc)

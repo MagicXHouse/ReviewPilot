@@ -217,10 +217,13 @@ def verify_report(root, head, raw):
         require(base and base != head and resolve(root, base) == base, "请指定有效的比较起点。")
         git(root, "merge-base", "--is-ancestor", base, head)
     ratings = data["report"].get("fileReviews", [])
-    if ratings:
+    if ratings or "overview" in data["report"]:
         changed = {item["path"] for item in changes(root, head, base)}
         for item in ratings:
             require(item["path"] in changed, f"fileReviews 的 {item['path']} 不在报告比较范围内。")
+        if "overview" in data["report"]:
+            missing = changed - {item["path"] for item in ratings}
+            require(not missing, "以下文件缺少修改说明 " + "、".join(sorted(missing)[:8]))
     snippets = excerpts(root, data)
     return dict(snapshot=snap, report=data["report"], sources=data["sources"], snippets=snippets,
                 version=hashlib.sha256(raw).hexdigest())
@@ -264,6 +267,7 @@ def apply_draft(root, head, name, draft, *, resolved=None, personal=None):
     revision_info = data["report"].get("revision", {})
     for key in ("head", "name", "version", "files", "affected"):
         require(original_revision.get(key) == revision_info.get(key), "不能改写报告的继承来源。")
+    require("overview" not in old["report"] or "overview" in data["report"], "草稿遗漏了 AI 摘要。")
     ids = {p["id"] for p in data["report"]["pages"]}
     require(all(p["id"] in ids for p in old["report"]["pages"]), "请保留原章节 ID，以便恢复阅读进度。")
     reviewed = {item["path"] for item in data["report"].get("fileReviews", [])}
@@ -273,8 +277,12 @@ def apply_draft(root, head, name, draft, *, resolved=None, personal=None):
     require(history.resolve() == history, "备份目录不能是链接。")
     if personal is not None:
         result = personal_path(target, expected, personal)
-        require(old["sources"] == data["sources"] and old["report"].get("fileReviews") ==
-                data["report"].get("fileReviews"), "个人改写不能改动源码引用或文件评级。")
+        def stable_files(doc):
+            return [{k: v for k, v in f.items() if k != "description"}
+                    for f in doc["report"].get("fileReviews", [])]
+
+        require(old["sources"] == data["sources"] and stable_files(old) == stable_files(data),
+                "个人改写不能改动源码引用或文件评级。")
     history.mkdir(exist_ok=True)
     # Serialize competing upgrades. Publish only the exact bytes we verified.
     lock = history / (name + ".lock")
@@ -365,8 +373,8 @@ def main():
             data = load_report(root, head, args.name)
             count = len(data["report"].get("fileReviews", []))
             total = len(changes(root, head, data["snapshot"]["base"]))
-            print(f"OK · {len(data['report']['pages'])} 个章节 · {len(data['sources'])} 处 Git 引用"
-                  f" · 文件评级 {count}/{total}")
+            covered = sum("description" in f for f in data["report"].get("fileReviews", []))
+            print(f"OK · {len(data['sources'])} 处 Git 引用 · 修改说明 {covered}/{total} · 文件记录 {count}/{total}")
     except (OSError, ReviewError) as exc:
         parser.error(str(exc))
 

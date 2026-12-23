@@ -69,7 +69,9 @@ PAGE = obj(id=ID, title=text(100), question=text(350),
            kind=one("overview", "architecture", "guide", "risk", "detail"),
            blocks=many(dict(anyOf=SHAPES), 1, 8), **{"handoff?": text(160), "design?": DESIGN,
                                                     "context?": CONTEXT, "primer?": PRIMER})
-FILE_REVIEW = obj(path=text(700), priority=one("high", "medium", "low"), reason=text(300))
+FILE_REVIEW = obj(path=text(700), **{"description?": text(360),
+                  "priority?": one("high", "medium", "low"), "reason?": text(300)})
+OVERVIEW = obj(background=ID, knowledge=many(ID, 0, 4), interfaces=ID, impact=ID, verification=ID)
 READING_STEP = obj(pages=many(ID, 1, 80), bridge=text(160))
 BRIEF = obj(
     plan=many(obj(label=text(24), claim=ID), 1, 3),
@@ -77,10 +79,10 @@ BRIEF = obj(
     decisions=many(obj(question=text(90), claim=ID, suggestion=text(160),
                        **{"page?": ID}), 0, 3))
 REPORT = obj(type=one("report"), title=text(160), lead=many(ID, 1, 10),
-             claims=many(CLAIM, 1, 640), pages=many(PAGE, 1, 80),
+             claims=many(CLAIM, 1, 640), pages=many(PAGE, 0, 80),
              **{"background?": BACKGROUND, "glossary?": many(TERM, 1, 80), "revision?": REVISION},
              **{"fileReviews?": many(FILE_REVIEW, 0, 5000), "readingPath?": many(READING_STEP, 1, 6),
-                "brief?": BRIEF},
+                "brief?": BRIEF, "overview?": OVERVIEW},
              gaps=many(obj(target=ID, reason=text(), next=text()), 0))
 SCHEMA = obj(schemaVersion=one("1.0"),
              snapshot=obj(head=SHA, base=nullable(SHA),
@@ -147,6 +149,14 @@ def validate(data):
             terms.add(word)
     paths = [item["path"] for item in report.get("fileReviews", [])]
     require(len(paths) == len(set(paths)), "fileReviews 中有重复的文件路径。")
+    overview = report.get("overview")
+    require(overview or report["pages"], "没有旧章节的报告需要填写 overview。")
+    if overview:
+        require("brief" in report and "fileReviews" in report, "overview 需要 brief 和 fileReviews。")
+    for item in report.get("fileReviews", []):
+        require(("priority" in item) == ("reason" in item), "文件评级和理由必须同时提供。")
+        require("description" in item or (not overview and "reason" in item),
+                f"fileReviews 缺少修改说明 description，文件 {item['path']}。")
     blocks = [b for page in report["pages"] for b in page["blocks"]]
     sources = indexed(data["sources"], "sources")
     claims = indexed(report["claims"], "claims")
@@ -184,6 +194,11 @@ def validate(data):
             require(c["refs"], f"{cid} 没有引用依据。")
     for ref in report["lead"]:
         claim(ref, "lead")
+    if overview:
+        for ref in [overview["background"], *overview["knowledge"], overview["interfaces"],
+                    overview["impact"], overview["verification"]]:
+            claim(ref, "overview")
+            require(len(claims[ref]["text"]) <= 260, "overview 每项最多 260 字。")
     if "brief" in report:
         brief = report["brief"]
         for item in [*brief["plan"], brief["example"], *brief["decisions"]]:
@@ -198,7 +213,8 @@ def validate(data):
         rev = report["revision"]
         require(rev["head"] != data["snapshot"]["head"], "继承来源不能是当前提交。")
         for update in rev["updates"]:
-            require(update["page"] in pages, "revision.updates 应指向本版章节。")
+            require(update["page"] in pages or (overview and update["page"] == "summary"),
+                    "revision.updates 应指向本版章节或新版摘要 summary。")
             claim(update["claim"], "revision.updates", "head")
         for item in rev.get("confirmed", []):
             source(item["ref"], "revision.confirmed")

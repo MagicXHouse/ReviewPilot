@@ -1,12 +1,20 @@
 "use strict";
 
+// File paths are stable within the selected snapshot. Keep this local view out of report JSON.
+function fileReadingModel(report) {
+  const pages = (report.fileReviews || []).filter(f=>f.description).map(f=>({
+    id:"file/"+f.path, path:f.path, description:f.description
+  }));
+  return {...report,pages};
+}
+
 // Bind only prose. Paths, IDs, ratings, references and the original claims stay immutable.
 // A shared claim gets a separate display copy for each chapter that uses it.
 function readingSheet(report, pageId, changes = []) {
   const fields = new Map(), claims = new Map();
   const original = pageId ? report.pages.find(p=>p.id===pageId) : report;
   const page = pageId ? structuredClone(original) : {
-    title:report.title, brief:structuredClone(report.brief),
+    title:report.title, overview:report.overview, brief:structuredClone(report.brief),
     background:structuredClone(report.background), readingPath:structuredClone(report.readingPath)
   };
   function add(owner, key, label, prefix = "") {
@@ -22,11 +30,19 @@ function readingSheet(report, pageId, changes = []) {
     claims.set(id,local);
     add(local,"text",label,"claim/"+id+"/");
   }
-  add(page,"title",pageId ? "章节标题" : "导读标题");
+  add(page,"title",pageId ? "章节标题" : "摘要标题");
   page.note = "";
   add(page,"note","我的补充");
   if (!pageId) {
     claim(report.lead[0],"提交概述");
+    if (page.overview) {
+      const o = page.overview;
+      claim(o.background,"业务背景");
+      o.knowledge.forEach(id=>claim(id,"前置知识"));
+      for (const [key,label] of [["interfaces","对外接口"],["impact","影响范围"],["verification","验证与局限"]]) {
+        claim(o[key],label);
+      }
+    }
     if (page.brief) {
       const {plan,example,decisions} = page.brief;
       for (const item of plan) {
@@ -46,6 +62,8 @@ function readingSheet(report, pageId, changes = []) {
     add(page.background,"scope","例子范围");
     report.lead.forEach(id=>claim(id,"提交概述"));
     page.readingPath?.forEach((step,i)=>add(step,"bridge","路线 "+(i+1),"route/"+step.pages.join(",")+"/"));
+  } else if (page.path) {
+    add(page,"description","修改说明");
   } else {
     add(page.context,"role","这一步");
     add(page.context,"audience","适合谁");
@@ -141,6 +159,7 @@ function selectedField(fields, {claimId,quote}) {
 }
 
 function personalReader(storageKey, data, readMarks, repaint, send) {
+  data = {...data,report:fileReadingModel(data.report)};
   const dialog = $("pageEditor");
   const visible = new Map();
   const originals = new Map();
@@ -200,7 +219,7 @@ function personalReader(storageKey, data, readMarks, repaint, send) {
     const rows = $("editFields"), entries = [];
     let only = false;
     rows.replaceChildren();
-    $("editorTitle").textContent = pageId ? "编辑本章 · "+sheet.page.title : "编辑导读";
+    $("editorTitle").textContent = pageId ? "编辑修改说明 · "+sheet.page.path : "编辑摘要";
     const draft = ()=>other.concat(entries.map(e=>e.value()).filter(Boolean));
     function status() {
       let count = 0;
@@ -219,8 +238,8 @@ function personalReader(storageKey, data, readMarks, repaint, send) {
       $("copyEdits").disabled = !examples.length;
       const adapt = $("adaptPages");
       adapt.disabled = !examples.length || !pages.length || !!state.pending;
-      adapt.textContent = state.pending ? "等待 Agent 改写" : "保存并让 Agent 调整未读章节 · "+pages.length;
-      adapt.title = !examples.length ? "先改一处原文，作为示例" : "只发送你的改动，已读和手改过的章节保持原样";
+      adapt.textContent = state.pending ? "等待 Agent 改写" : "保存并让 Agent 调整未读文件 · "+pages.length;
+      adapt.title = !examples.length ? "先改一处原文，作为示例" : "只发送你的改动，已读和手改过的文件保持原样";
     }
     for (const old of sheet.conflicts) {
       const row = el("section",undefined,"edit-conflict");
@@ -297,14 +316,14 @@ function personalReader(storageKey, data, readMarks, repaint, send) {
       bar.append(el("small",original ? "原文" : sheet.conflicts.length ? "原文已更新 · 请核对旧修改" : "个人版"),
         line(original ? "看个人版" : "看原文",()=>{originalOnly=original ? null : pageId;repaint();}));
     }
-    bar.append(line(pageId ? "编辑本章" : "编辑导读",()=>editPage(pageId)));
+    bar.append(line(pageId ? "编辑说明" : "编辑摘要",()=>editPage(pageId)));
     if (state.pending) {
       bar.append(line("等待 Agent · 取消接收",()=>{
         if (save({edits:state.edits})) repaint();
       }));
     } else if (state.edits.some(e=>e.by==="user")) {
       const {pages,examples} = scope(state.edits);
-      if (pages.length && examples.length) bar.append(line("按我的改法调整未读章节 · "+pages.length,()=>start(state.edits)));
+      if (pages.length && examples.length) bar.append(line("按我的改法调整未读文件 · "+pages.length,()=>start(state.edits)));
     }
     return {...sheet,bar};
   }
@@ -315,11 +334,11 @@ function personalReader(storageKey, data, readMarks, repaint, send) {
     if (!result.report || dialog.open || !stillCurrent()) return;
     load();
     if (state.pending?.ticket!==job.ticket) return;
-    const {edits,count} = importAdaptation(data.report,result.report,state,readMarks());
+    const {edits,count} = importAdaptation(data.report,fileReadingModel(result.report),state,readMarks());
     if (!save({edits})) return;
     originalOnly = null;
     repaint();
-    toast(count ? "个人版已调整 "+count+" 章，原报告保留" : "没有可应用的改动，已读和手改章节已保留");
+    toast(count ? "个人版已调整 "+count+" 个文件，原报告保留" : "没有可应用的改动，已读和手改文件已保留");
   }
   return {show,poll,matchEdit};
 }

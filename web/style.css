@@ -87,7 +87,6 @@ h1 { font-size:clamp(21px,1.75vw,30px); line-height:1.37; font-weight:650; lette
 nav { gap:27px; height:100% }
 nav button { border-bottom:2px solid transparent; border-radius:0; color:var(--muted); height:100%; padding:0 3px; font-weight:550 }
 nav [aria-pressed=true] { color:var(--blue); border-bottom-color:var(--blue) }
-#explain { margin-bottom:8px }
 .scope { flex-wrap:wrap; gap:6px 14px; padding:12px 0; color:var(--muted); font-size:12px }
 .scope-text { flex-wrap:wrap; gap:8px }
 .scope-text svg { width:15px; color:#6179aa }
@@ -97,7 +96,7 @@ nav [aria-pressed=true] { color:var(--blue); border-bottom-color:var(--blue) }
 .panel { flex:1; border-radius:11px; border:1px solid var(--line); overflow:hidden; box-shadow:0 2px 5px #233b7706 }
 .filebar { min-height:46px; background:#f7f9fd; border-bottom:1px solid var(--line); padding:6px 14px; gap:8px; color:#485574 }
 #files { flex:1; min-width:0; background:transparent; border:0; font:600 13px var(--mono); color:#2f3b54; text-overflow:ellipsis }
-#position,#usage { font:12px var(--mono); white-space:nowrap; color:var(--muted); margin:0 3px 0 10px }
+#position { font:12px var(--mono); white-space:nowrap; color:var(--muted); margin:0 3px 0 10px }
 #code { overflow:auto; flex:1; background:white; font:13px/1.68 var(--mono); tab-size:4; color:#23304b }
 .lines { width:max-content; min-width:100% }
 .row { display:flex; white-space:pre }
@@ -110,24 +109,6 @@ nav [aria-pressed=true] { color:var(--blue); border-bottom-color:var(--blue) }
 .row.misc,.misc::before { background:#fafbfe; color:#657796 }
 .row:hover { box-shadow:inset 0 0 0 100px #4e6df409 }
 #copyResult { margin-left:auto }
-#modelName,#editions { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-#editions { max-width:55%; padding:3px 6px; font-size:13px; background:white; border:1px solid var(--line); border-radius:6px }
-#analysis .filebar { flex-wrap:wrap }
-#savedState { color:#187052; font-size:12px }
-#deleteResult { color:#b33946 }
-#summaryTarget { font-weight:600; overflow-wrap:anywhere; color:var(--ink) }
-#confirmSummary { background:#bf3640 }
-#historyNote { padding:8px 15px; font-size:13px; background:var(--pale) }
-#historyNote { background:#fff6e5; color:#815318 }
-#answer { flex:1; overflow:auto; padding:clamp(16px,2.2vw,36px); color:#303c54; font-size:15px; line-height:1.88; overflow-wrap:anywhere }
-#answer>* { max-width:860px; margin:0 auto 12px }
-#answer h2 { font-size:18px; margin-top:24px; color:var(--ink); display:block }
-#answer h2:first-child { margin-top:0 }
-#answer code { background:var(--pale); color:#2844a2; font:14px var(--mono); border-radius:4px; padding:2px 4px }
-#answer pre { line-height:1.55; padding:14px; overflow:auto; font:13px var(--mono); background:#f5f7fb; border-radius:7px }
-#answer .bullet { padding-left:1.25em; text-indent:-1.25em }
-#answer .waiting { color:var(--blue); animation:pulse 1.35s ease-in-out infinite alternate }
-@keyframes pulse { to { opacity:.5 } }
 dialog { color:var(--ink); width:min(440px,94vw); border:none; border-radius:15px; padding:24px; box-shadow:0 20px 70px #14234535 }
 dialog::backdrop { background:#17254466; backdrop-filter:blur(2px) }
 dialog h2 { font-size:18px }
@@ -140,10 +121,7 @@ dialog input,dialog select { font-family:var(--mono) }
 #model:disabled { color:var(--muted); background:#f7f9fd; opacity:1 }
 #testNote { margin:8px 0 0; font-size:12px }
 .buttons { justify-content:flex-end; gap:10px; margin-top:22px }
-#send { width:min(890px,92vw); max-height:84dvh }
-#send pre { white-space:pre-wrap; overflow-wrap:anywhere; padding:12px; background:#f7f9fd; font:13px/1.65 var(--mono); border-radius:7px }
-#send h3 { font-size:14px }
-.toast { position:fixed; left:50%; bottom:26px; transform:translateX(-50%); background:#1c2b46; color:white; border-radius:9px; padding:10px 18px; box-shadow:0 3px 20px #17264329; max-width:90vw }
+.toast { position:fixed; left:50%; bottom:26px; transform:translateX(-50%); background:#1c2b46; color:white; border-radius:9px; padding:10px 18px; box-shadow:0 3px 20px #17264329; max-width:90vw; z-index:30 }
 @media(max-width:900px) {
   .workspace { grid-template-columns:270px minmax(0,1fr) }
   #branch { max-width:180px }
@@ -165,8 +143,8 @@ dialog input,dialog select { font-family:var(--mono) }
   .crumbs,.metadata { gap:6px }
   #intro { padding:16px 0 }
   nav { gap:8px }
-  nav button,#explain { font-size:13px; gap:4px }
+  nav button { font-size:13px; gap:4px }
   .filebar { padding:5px; gap:3px }
-  #position,#usage { margin:0 }
+  #position { margin:0 }
   .row::before { width:9ch; padding:0 6px 0 2px }
 }

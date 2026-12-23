@@ -28,7 +28,7 @@ for (const node of document.querySelectorAll("[data-icon]")) {
 }
 
 let config, repo, snapshot, timer;
-let version = 0, expanded = false, apiKey = "", model = "", models = [];
+let version = 0, apiKey = "", model = "", models = [];
 const fmt = n => n.toLocaleString("en-US");
 function el(tag, text, cls) {
   const node = document.createElement(tag);
@@ -167,17 +167,13 @@ $("more").onclick = async () => {
   finally { $("more").disabled = false; }
 };
 
-async function selectCommit(sha, wide = false) {
+async function selectCommit(sha) {
   const current = ++version;
   showError();
-  $("explain").disabled = true;
   try {
-    const data = await api("preview", {path:repo.path, sha, expanded:wide});
+    const data = await api("preview", {path:repo.path, sha});
     if (version !== current) return;
-    const isResize = snapshot?.sha === data.sha && wide !== expanded;
     snapshot = data;
-    expanded = wide;
-    if (!isResize) window.summaryHistory?.reset();
     list();
     $("empty").hidden = true;
     $("review").hidden = false;
@@ -192,23 +188,11 @@ async function selectCommit(sha, wide = false) {
     $("minus").textContent = "−" + fmt(data.deleted);
     $("base").textContent = data.parents.length > 1 ? "合并提交 · 对比第一父提交" :
       data.parents.length ? "" : "初始提交";
-    const {sensitive, binary, large} = data.skipped;
-    const issues = [sensitive && "已排除 " + sensitive + " 个疑似敏感文件",
-      binary && "已跳过 " + binary + " 个二进制文件", large && "文件数量或路径过长，已跳过 " + large + " 个文件",
-      data.partial && data.partial + " 个文件仅预览前段差异"].filter(Boolean);
-    $("omissions").hidden = !issues.length;
-    $("omissions").textContent = issues.join(" · ");
-    $("expand").hidden = !wide && !data.partial;
-    $("expand").textContent = wide ? "恢复精简范围" : "扩大范围至 65 万字符";
-    changedFiles.load(data, isResize);
-    if (isResize) tab(!$("analysis").hidden);
-    else reader.open();
-    updateRun();
+    reader.open();
     if (matchMedia("(max-width: 740px)").matches) $("review").scrollIntoView();
   } catch (e) {
     if (current === version) {
       showError(e.message);
-      updateRun();
     }
   }
 }
@@ -237,16 +221,9 @@ function drawDiff(file) {
   $("code").scrollTo(0,0);
 }
 $("copySha").onclick = () => copy(snapshot.sha);
-$("expand").onclick = () => selectCommit(snapshot.sha, !expanded);
-$("payload").onclick = () => {
-  $("size").textContent = "提交材料 · " + fmt(snapshot.content.length) + " 字符";
-  $("material").textContent = snapshot.content;
-  $("send").showModal();
-  $("send").scrollTop = 0;
-};
 
 // Treat the model's reply as text. Only create the few formatting nodes we support.
-function render(text, target = $("answer")) {
+function render(text, target) {
   const fragment = document.createDocumentFragment();
   let block;
   for (const line of text.split("\n")) {
@@ -267,26 +244,6 @@ function render(text, target = $("answer")) {
   }
   target.replaceChildren(fragment);
 }
-function tab(ai) {
-  reader.leave(ai);
-  $("aiTab").setAttribute("aria-pressed", String(ai));
-  $("diffTab").setAttribute("aria-pressed", String(!ai));
-  $("diff").hidden = ai;
-  $("analysis").hidden = !ai;
-  if (!ai) {
-    changedFiles.show(true);
-    return;
-  }
-  if (window.summaryHistory) summaryHistory.load();
-  else $("answer").textContent = "请重启 ReviewPilot 本地服务并刷新页面，以启用摘要保存。";
-}
-function updateRun() {
-  if (window.summaryHistory) summaryHistory.updateRun();
-  else $("explain").disabled = true;
-}
-$("diffTab").onclick = () => tab(false);
-$("aiTab").onclick = () => tab(true);
-
 // Keep the editable settings separate from the applied key and its model list.
 // Invalidate outstanding requests whenever the key changes or the dialog closes.
 let lookup = 0, fetchedKey = null, fetchedModels = [];
@@ -416,17 +373,12 @@ $("save").onclick = async () => {
   models = available;
   status();
   $("prefs").close();
-  if (snapshot) {
-    updateRun();
-    if (!$("analysis").hidden) tab(true);
-  }
 };
 async function init() {
   config = await api("config");
   model = config.savedModel || "";
   if (model) models = [model];
   $("settings").disabled = false;
-  $("prompt").textContent = config.prompt;
   status();
   const commit = new URLSearchParams(location.search).get("commit") || "";
   if (config.repo) await openRepo(config.repo, /^[a-f0-9]{7,64}$/i.test(commit) ? commit : "");

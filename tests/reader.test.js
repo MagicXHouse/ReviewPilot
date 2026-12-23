@@ -11,7 +11,7 @@ const context = {$:()=>({}),setTimeout(){},document:events,window:events,structu
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../web/questions.js"),"utf8"),context);
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../web/personal.js"),"utf8"),context);
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../web/reader.js"),"utf8"),context);
-const {indexGuide,chapterStatus,flowLayers,indexTerms} = context;
+const {chapterStatus,indexTerms} = context;
 
 test("question anchors retain their original selection and reject stale or ambiguous matches",()=>{
   const text = "第一次读到  满额优惠  和第二次满额优惠";
@@ -56,7 +56,7 @@ test("a publication clears only matching, still-understood questions from the ex
 });
 
 test("editing leaves the source intact, including shared claims and stale paragraphs",()=>{
-  const report = JSON.parse(fs.readFileSync(path.join(__dirname,"../skills/reviewpilot/references/minimal.json"))).report;
+  const report = JSON.parse(fs.readFileSync(path.join(__dirname,"legacy.json"))).report;
   const p = report.pages[0];
   const original = structuredClone(report);
   const edits = [{pageId:p.id,id:"question",before:p.question,after:"更短"},
@@ -104,7 +104,7 @@ test("personal examples exclude AI edits and only still-unread, unedited chapter
 });
 
 test("guide edits cover the plan, example and decisions without rewriting the evidence",()=>{
-  const report = JSON.parse(fs.readFileSync(path.join(__dirname,"../skills/reviewpilot/references/minimal.json"),"utf8")).report;
+  const report = JSON.parse(fs.readFileSync(path.join(__dirname,"legacy.json"),"utf8")).report;
   const original = structuredClone(report);
   const {plan,decisions} = report.brief;
   const changes = [
@@ -123,12 +123,42 @@ test("guide edits cover the plan, example and decisions without rewriting the ev
   assert.equal(context.readingSheet(report,"",changes).conflicts.length,3);
 });
 
-test("guide prompts separate human decisions from optional technical checks",()=>{
-  const {create,summary,audit} = JSON.parse(fs.readFileSync(path.join(__dirname,"../web/tasks.json"),"utf8"));
-  for (const field of ["report.lead[0]","report.brief","plan","example","decisions","[]"]) assert.ok(create.brief.includes(field));
-  assert.match(create.detail,/report.readingPath/);
-  assert.match(summary.action,/保留原精读章节/);
-  assert.match(audit.action,/check/);
+test("new reports use a short summary and per-file notes, not hidden chapters",()=>{
+  const prompts = JSON.parse(fs.readFileSync(path.join(__dirname,"../web/tasks.json"),"utf8"));
+  assert.ok(!prompts.audit);
+  for (const field of ["report.lead[0]","report.overview","interfaces","impact","verification","report.brief","decisions"]) {
+    assert.ok(prompts.create.brief.includes(field));
+  }
+  assert.match(prompts.create.detail,/description/);
+  assert.match(prompts.answer.questions.format,/ranges.base/);
+});
+
+test("question batches retain old and new line segments and the renamed path",()=>{
+  const rows = [{old:5,new:10},{old:6},{new:11},{new:23}].map(dataset=>({dataset}));
+  const ranges = context.diffRanges(rows);
+  assert.deepEqual(JSON.parse(JSON.stringify(ranges)),{base:[[5,6]],head:[[10,11],[23,23]]});
+  const q = {number:2,part:"code",path:"new.ts",previous:"old.ts",head:"h",base:"b",ranges,understood:false};
+  const [code,description] = context.questionBatch([q,{...q,path:"other.ts",part:"description",ranges:undefined}],false,"");
+  assert.equal(code.previous,"old.ts");
+  assert.equal(code.ranges.head[1][0],23);
+  assert.equal(description.path,"other.ts");
+  assert.equal(description.part,"description");
+});
+
+test("summary and per-file edits keep stable file paths, respect read marks and ignore stale descriptions",()=>{
+  const example = JSON.parse(fs.readFileSync(path.join(__dirname,"../skills/reviewpilot/references/minimal.json"))).report;
+  const report = context.fileReadingModel(example);
+  assert.equal(example.pages.length,0);
+  const intro = context.readingSheet(report,"");
+  for (const id of ["why","api","effect","proof"]) assert.ok(intro.claims.has(id));
+  const id = "file/src/discount.ts";
+  const sheet = context.readingSheet(report,id);
+  const item = sheet.fields.get("description");
+  const edits = [{pageId:id,id:"description",before:item.before,after:"simpler",by:"user"}];
+  assert.equal(context.readingSheet(report,id,edits).page.description,"simpler");
+  assert.equal(context.adaptationScope(report,[],{["p/"+id]:"read"}).pages.length,0);
+  report.pages[0].description = "new text";
+  assert.equal(context.readingSheet(report,id,edits).conflicts.length,1);
 });
 
 test("local materials stay optional and have task-specific verification instructions",()=>{
@@ -145,13 +175,6 @@ test("local materials stay optional and have task-specific verification instruct
   }
 });
 
-test("a single chapter off the main flow still shows its neighbours",()=>{
-  const chapters = ["a","b","c","d"].map(id=>({id}));
-  const route = [{pages:["a","b"]},{pages:["c"]},{pages:["d"]}];
-  assert.deepEqual([...context.nearbyChapters(chapters,chapters[2],route)],["b","c","d"]);
-  assert.deepEqual([...context.nearbyChapters(chapters,chapters[0],route)],["a","b"]);
-});
-
 test("glossary prefers the longest literal term and respects identifier boundaries",()=>{
   const scale = {term:"相机倍率",aliases:["screenScale","scale.x"]};
   const {pattern,words} = indexTerms([{term:"相机"},scale,{term:"C++"}]);
@@ -161,65 +184,10 @@ test("glossary prefers the longest literal term and respects identifier boundari
   assert.equal(indexTerms(),null);
 });
 
-test("design evidence and cross-chapter checks remain discoverable",()=>{
-  const guide = {id:"intro",blocks:[],design:{decision:"why",counterexample:"input",tradeoff:"cost",check:"verify"}};
-  const detail = {id:"checks",blocks:[{id:"verify",type:"check",claim:"input"}]};
-  const {owners,checks} = indexGuide({pages:[guide,detail]});
-  assert.deepEqual([...owners.get("input")],[guide,detail]);
-  assert.deepEqual([...owners.get("cost")],[guide]);
-  assert.equal(checks.find(c=>c.block.id===guide.design.check).page,detail);
-});
-
-test("intro diagrams and revision notes link back to the relevant chapters",()=>{
-  const page = {id:"start",primer:{claim:"basics"},blocks:[]};
-  const {owners} = indexGuide({pages:[page],revision:{updates:[{claim:"update",page:"start"}]}});
-  assert.deepEqual([...owners.get("basics")],[page]);
-  assert.deepEqual([...owners.get("update")],[page]);
-});
 test("preserve legacy progress and distinguish reading from review",()=>{
   const status = value=>({...chapterStatus({"p/a":value},"a")});
   assert.deepEqual(status("read"),{read:true,flag:false});
   assert.deepEqual(status("flag"),{read:false,flag:true});
   assert.deepEqual(status({read:true,flag:true}),{read:true,flag:true});
   assert.deepEqual(status(undefined),{read:false,flag:false});
-});
-
-test("rank explicit checks first, keep unranked risk checks and shared evidence",()=>{
-  const check = (id,priority)=>({id,type:"check",claim:"c",review:priority && {priority}});
-  const a = {id:"a",kind:"guide",blocks:[check("one"),check("two","medium")]};
-  const b = {id:"b",kind:"risk",blocks:[check("three"),check("four","high")]};
-  const {owners,checks,flow} = indexGuide({pages:[a,b]});
-  assert.equal(flow,undefined);
-  assert.deepEqual(Array.from(checks,c=>c.block.id),["four","two","three","one"]);
-  assert.deepEqual([...owners.get("c")],[a,b]);
-  assert.deepEqual([...owners.get("three")],[b]);
-  assert.deepEqual([...owners.get("a")],[a]);
-});
-
-test("use only head nodes of the overview diagram, retain both sides for gaps",()=>{
-  const graph = {id:"g",type:"graph",mode:"compare",nodes:[
-    {id:"gone",before:"old"},{id:"in",before:"first",after:"new"},{id:"out",after:"result"}
-  ],edges:[
-    {side:"base",from:"gone",to:"in",claim:"past"},
-    {side:"head",from:"in",to:"out",claim:"now"}
-  ]};
-  const guide = {id:"start",blocks:[{...graph,id:"before",mode:"base"}]};
-  const detail = {id:"detail",blocks:[{...graph,id:"other"}]};
-  const overview = {id:"overview",kind:"overview",blocks:[graph]};
-  const {owners,flow} = indexGuide({pages:[guide,detail,overview]});
-  assert.equal(flow.page,overview);
-  assert.deepEqual(flow.nodes.map(n=>n.id),["in","out"]);
-  assert.equal(flow.edges.length,1);
-  assert.ok(owners.get("past").has(overview));
-  assert.ok(owners.get("new").has(overview));
-});
-
-test("preserve branches and fall back to an edge list for loops and shortcuts",()=>{
-  const nodes = ["join","left","right","end"].map(id=>({id}));
-  const edges = [{from:"left",to:"join"},{from:"right",to:"join"},{from:"join",to:"end"}];
-  assert.deepEqual(Array.from(flowLayers({nodes,edges}),c=>c.map(n=>n.id)),
-    [["left","right"],["join"],["end"]]);
-  for (const [from,to] of [["left","end"],["end","left"],["join","join"]]) {
-    assert.equal(flowLayers({nodes,edges:[...edges,{from,to}]}),null);
-  }
 });

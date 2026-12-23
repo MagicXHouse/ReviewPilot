@@ -1,5 +1,4 @@
 """Read committed Git objects without touching the index or the working tree."""
-import hashlib
 import os
 from pathlib import Path
 import re
@@ -205,24 +204,18 @@ def patch_parts(root, sha, parents, expanded):
                 total=len(entries), changes=entries)
 
 
-def preview(path, ref, expanded=False):
+def preview(path, ref, expanded=False, base=""):
     root = repository(path)
     sha = resolve(root, ref)
     meta = git(root, "show", "-s", "--no-show-signature", "--format=%P%x00%an%x00%as%x00%B",
                sha, "--").split("\0", 3)
     parents, author, date, message = meta
     parents = parents.split()
-    info = patch_parts(root, sha, parents, expanded)
-    message = message.strip()
-    if len(message) > 3000:
-        message = message[:3000] + "\n[提交说明已截断]"
-    banner = "相对第一父提交" if parents else "初始提交，相对空目录"
-    missing = info["total"] - len(info["files"])
-    partial = sum(f["clipped"] for f in info["files"])
-    content = (f"提交 {sha}（{banner}）\n{message}\n\n"
-               f"共 {info['total']} 个文件，省略 {missing} 个，截断 {partial} 个。\n"
-               + "\n".join(f["patch"] + ("[该文件后续差异已省略]\n" if f["clipped"] else "")
-                           for f in info["files"]))
-    return dict(**info, sha=sha, parents=parents, author=author, date=date,
-                title=message.split("\n", 1)[0] or "无提交说明", content=content,
-                digest=hashlib.sha256(content.encode()).hexdigest(), partial=partial)
+    if base:
+        if resolve(root, base) != base or sha == base:
+            raise ReviewError("区间比较需要有效的起点。")
+        git(root, "merge-base", "--is-ancestor", base, sha)
+    info = patch_parts(root, sha, [base] if base else parents, expanded)
+    title = message.strip().split("\n", 1)[0][:3000] or "无提交说明"
+    return dict(**info, sha=sha, parents=parents, author=author, date=date, title=title,
+                partial=sum(f["clipped"] for f in info["files"]))

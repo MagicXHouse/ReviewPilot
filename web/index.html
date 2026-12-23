@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>ReviewPilot · 提交导读</title>
+  <title>ReviewPilot · 提交阅读</title>
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/reader.css">
   <link rel="stylesheet" href="/files.css">
   <script defer src="/app.js"></script>
-  <script defer src="/summaries.js"></script>
+
   <script defer src="/questions.js"></script>
   <script defer src="/personal.js"></script>
   <script defer src="/reader.js"></script>
@@ -25,7 +25,7 @@
       </svg>
       ReviewPilot
     </div>
-    <span class="header-title">提交导读</span>
+    <span class="header-title">提交阅读</span>
     <button id="changeCommit" hidden><i data-icon="branch"></i>切换提交</button>
     <button id="settings" class="settings" disabled><i class="dot"></i>DeepSeek<span id="connection">未配置</span><i data-icon="settings"></i></button>
   </header>
@@ -43,9 +43,9 @@
         <label for="branchPicker"><i data-icon="branch"></i>浏览分支</label>
         <select id="branchPicker" aria-label="浏览分支"></select>
       </section>
-      <section id="outline" hidden></section>
+
       <section id="filePane" hidden>
-        <h2><span id="fileCount">变更文件</span><button class="link" id="rateFiles">请 Agent 评级</button></h2>
+        <h2><span id="fileCount">变更文件</span><button class="link" id="describeFiles">补充说明</button></h2>
         <div class="field"><i data-icon="search"></i><input id="fileFilter" type="search" autocomplete="off" spellcheck="false" aria-label="按路径搜索文件" placeholder="搜索文件或目录"></div>
         <div id="priorityFilters" aria-label="按重要度筛选"></div>
         <div id="fileRows"></div>
@@ -67,7 +67,7 @@
       <section id="empty" class="empty">
         <div class="empty-mark"><i data-icon="branch"></i></div>
         <h1>从一次提交开始</h1>
-        <p>选择本地 Git 仓库和提交，把任务交给你常用的 Agent。<br>先看提交目的、方案和需要你决定的事。想查证时再展开精读。</p>
+        <p>选择本地 Git 仓库和提交，把任务交给你常用的 Agent。<br>先看提交目的、方案和需要你决定的事。想查证时切到精读查看文件说明和差异。</p>
         <button class="primary" id="start"><i data-icon="folder"></i>选择项目目录</button>
         <small>浏览提交时，代码保留在本机。</small>
       </section>
@@ -84,14 +84,11 @@
         </div>
         <div class="actions">
           <nav aria-label="查看内容">
-            <button id="guideTab" aria-pressed="true"><i data-icon="book"></i>导读</button>
-            <button id="deepTab" aria-pressed="false"><i data-icon="branch"></i>精读</button>
-            <button id="auditTab" aria-pressed="false" hidden><i data-icon="shield"></i>核查清单</button>
-            <button id="diffTab" aria-pressed="false"><i data-icon="diff"></i>提交差异</button>
-            <button id="aiTab" aria-pressed="false"><i data-icon="spark"></i>AI 摘要</button>
+            <button id="guideTab" aria-pressed="true"><i data-icon="spark"></i>AI 摘要</button>
+            <button id="diffTab" aria-pressed="false"><i data-icon="diff"></i>精读</button>
           </nav>
           <button class="primary" id="mission"><i data-icon="copy"></i>交给 Agent</button>
-          <button class="primary" id="explain"><i data-icon="spark"></i><span id="runLabel">生成摘要</span></button>
+
         </div>
         <div id="reportBar">
             <span id="reportCount" hidden></span>
@@ -112,12 +109,12 @@
         </div>
         <div id="guideError" role="alert" hidden></div>
         <section id="guide" hidden>
-          <article id="summary" aria-label="提交导读" tabindex="0" hidden></article>
-          <article id="audit" aria-label="核查清单" tabindex="0" hidden></article>
+          <article id="summary" aria-label="AI 摘要" tabindex="0" hidden></article>
+
           <div id="paper" tabindex="0"></div>
         </section>
         <div class="scope">
-          <div class="scope-text"><i data-icon="shield"></i><span id="scopeLabel"></span><button id="payload" class="link">查看发送内容</button>
+          <div class="scope-text"><i data-icon="shield"></i><span id="scopeLabel"></span>
             <div id="diffTools" class="lookup-tools" hidden>
               <button class="link" id="contextDiff">代码速查</button>
               <button id="askDiff" class="link">交给 Agent</button>
@@ -135,28 +132,15 @@
             <button class="icon" id="next" title="下个文件" aria-label="下个文件"><i data-icon="down"></i></button>
           </div>
           <div id="fileInfo"></div>
+          <section id="fileNote" hidden>
+            <div id="noteBar"></div>
+            <div id="description"></div>
+          </section>
           <div id="code" tabindex="0" aria-label="Git 差异"></div>
-        </section>
-        <section class="panel" id="analysis" hidden>
-          <div class="filebar"><i data-icon="spark"></i><b id="modelName"></b>
-            <select id="editions" aria-label="切换摘要版本" hidden></select>
-            <span id="usage"></span>
-            <span id="savedState"></span>
-            <button class="link" id="copyResult" hidden><i data-icon="copy"></i>复制摘要</button>
-            <button class="link" id="deleteResult" hidden>删除摘要</button>
-          </div>
-          <p id="historyNote" role="status" hidden></p>
-          <article id="answer" aria-live="polite"></article>
         </section>
       </section>
     </main>
   </div>
-  <dialog id="deleteSummary" aria-labelledby="deleteSummaryTitle">
-    <h2 id="deleteSummaryTitle">永久删除这份摘要？</h2>
-    <p id="summaryTarget"></p>
-    <p>删除后无法撤销。其他摘要和报告都会保留。</p>
-    <div class="buttons"><button class="secondary" data-close>取消</button><button id="confirmSummary" class="primary danger">永久删除</button></div>
-  </dialog>
   <dialog id="deleteModal" aria-labelledby="deleteTitle">
     <h2 id="deleteTitle">永久删除这份报告？</h2>
     <p id="deleteTarget"></p>
@@ -170,7 +154,7 @@
     <div id="origin"></div>
     <div id="sourceText" tabindex="0"></div>
     <div class="source-actions"><span id="lineHint"></span>
-      <div class="lookup-tools"><button class="link" id="contextSource">代码速查</button><button id="askLines" class="link">交给 Agent</button></div>
+      <div class="lookup-tools"><button class="link" id="openDiff" hidden>精读此文件</button><button class="link" id="contextSource">代码速查</button><button id="askLines" class="link">交给 Agent</button></div>
     </div>
   </dialog>
   <dialog id="lookup" aria-labelledby="lookupTitle">
@@ -230,7 +214,7 @@
     </div>
   </dialog>
   <dialog id="pageEditor" aria-labelledby="editorTitle">
-    <h2 id="editorTitle">编辑本章</h2>
+    <h2 id="editorTitle">编辑修改说明</h2>
     <p>只在本浏览器保存。可以删去多余的句子、补例子或清空整段。原报告和源码依据保留。</p>
     <div class="edit-tools">
       <button class="link" id="changedOnly" aria-pressed="false">只看改动</button>
@@ -240,7 +224,7 @@
     </div>
     <div id="editFields"></div>
     <div class="edit-tools edit-footer">
-      <button id="adaptPages" class="link">按我的改法调整未读章节</button>
+      <button id="adaptPages" class="link">按我的改法调整未读文件</button>
       <button id="cancelEdit" class="secondary">取消</button>
       <button id="savePage" class="primary">保存我的版本</button>
     </div>
@@ -274,6 +258,7 @@
   </dialog>
   <dialog id="prefs" aria-labelledby="prefsTitle">
     <h2 id="prefsTitle">DeepSeek 设置<button class="icon" data-close aria-label="关闭"><i data-icon="close"></i></button></h2>
+    <p>DeepSeek 仅用于主动查询代码语法和背景。AI 摘要和文件说明由你的 Agent 生成。</p>
     <p id="keyNote"></p>
     <label for="key">API Key <a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noreferrer">获取密钥 ↗</a></label>
     <div class="key-row">
@@ -289,13 +274,6 @@
     </div>
     <small id="savedInfo"></small>
     <div class="buttons"><button class="secondary" data-close>取消</button><button id="save" class="primary" disabled>应用设置</button></div>
-  </dialog>
-  <dialog id="send" aria-labelledby="sendTitle">
-    <h2 id="sendTitle">发送内容预览<button class="icon" data-close aria-label="关闭"><i data-icon="close"></i></button></h2>
-    <p>每次生成摘要只向 DeepSeek 发送下方两段文字，不携带之前的回答。请求发往 api.deepseek.com，按账户用量计费。请先检查代码与提交说明里是否包含敏感信息。</p>
-    <details><summary>系统提示词</summary><pre id="prompt"></pre></details>
-    <h3 id="size"></h3>
-    <pre id="material"></pre>
   </dialog>
   <div id="toast" class="toast" role="status" hidden></div>
 </body>

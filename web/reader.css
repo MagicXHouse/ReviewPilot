@@ -41,6 +41,8 @@
 .task-options { display:flex; flex-wrap:wrap; gap:10px 18px }
 .task-options > div { flex:1 1 220px }
 .task-options label { margin-top:0 }
+#newLabel,#renameInput { font:inherit }
+#renameCurrent { overflow-wrap:anywhere }
 #task p { margin:10px 0; line-height:1.55 }
 #task #upgradeHint { padding:7px 12px }
 #task #taskFields textarea { padding:7px 10px }
@@ -225,13 +227,18 @@
 
 /* Reading questions */
 ::highlight(reading-question) { background:#ffe59a; color:#392c0a }
+#questionTools,.question-heading { display:flex; align-items:center; gap:10px; justify-content:space-between }
+#questionTools button,.question-heading button { white-space:nowrap; font-weight:600 }
+#questionTools #askOverall { color:var(--blue) }
 #questions { color:#875109; font-weight:600; padding:3px 8px; background:#fff5da }
 #questionCount { font-variant-numeric:tabular-nums }
 #textActions { position:fixed; display:flex; z-index:24; font-size:13px; font-weight:600; color:#fff; background:#243959; border-radius:7px; box-shadow:0 4px 14px #1e375536 }
 #textActions button { padding:8px 13px }
 #textActions button:hover { color:white; background:#3454ac }
 #questionEditor { width:min(530px,94vw) }
-#questionLocation,#questionReport { color:#596b89; overflow-wrap:anywhere; margin:6px 0 14px }
+#questionLocation,.question-heading { color:#596b89; overflow-wrap:anywhere; margin:6px 0 14px }
+#questionReport { margin:0; font-size:13px }
+.question-heading button { font-size:13px }
 #questionQuote,.question-card blockquote { margin:10px 0; padding:8px 12px; background:#fff8e6; color:#66502d; border-left:3px solid #e8b43f; font-size:13px; line-height:1.65; white-space:pre-wrap; overflow-wrap:anywhere; max-height:20dvh; overflow:auto }
 #questionInput,#answerInput { display:block; width:100%; resize:vertical; font:inherit; padding:10px; border:1px solid #bdcbea; border-radius:7px }
 #answerEditor { width:min(720px,94vw); max-height:92dvh }
@@ -245,6 +252,7 @@
 .questions-empty { background:#f5f8ff; border-radius:10px; padding:18px }
 .question-card { padding:14px; border:1px solid var(--line); border-radius:10px; margin:0 0 12px }
 .question-card>button { text-align:left; white-space:normal; overflow-wrap:anywhere; font-weight:600 }
+.question-card>strong { display:block; color:#435979; font-size:14px }
 .question-card .old-quote { display:block; margin-top:5px; color:#94590d }
 .question-card p { color:var(--ink); white-space:pre-wrap; overflow-wrap:anywhere; font-size:14px }
 .question-actions { display:flex; align-items:center; gap:14px; flex-wrap:wrap }

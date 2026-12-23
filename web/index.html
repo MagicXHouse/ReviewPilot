@@ -102,6 +102,7 @@
             </select>
             <select id="historySource" aria-label="提问位置">
               <option value="">全部来源</option>
+              <option value="overall">整体疑问</option>
               <option value="summary">AI 摘要</option>
               <option value="description">修改说明</option>
               <option value="code">代码</option>
@@ -128,10 +129,14 @@
               <button id="showPolished" aria-pressed="false">AI 润色稿</button>
             </div>
             <span id="reportState" role="status"></span>
-            <button id="questions" class="link" hidden title="选中报告中的文字，记下没读懂的地方">阅读疑问 <span id="questionCount">0</span></button>
+            <div id="questionTools" hidden>
+              <button id="askOverall" class="link" title="无需选中文字，直接针对整体提问">＋ 整体提问</button>
+              <button id="questions" class="link" title="查看、解答和归档疑问">阅读疑问 <span id="questionCount">0</span></button>
+            </div>
             <details id="reportMenu">
               <summary>更多操作</summary>
               <div>
+                <button id="renameGuide" class="link" hidden>重命名报告</button>
                 <button id="terms" class="link" hidden>术语表</button>
                 <button id="inherit" class="link" hidden>继承旧报告</button>
                 <button id="reloadGuide" class="link">刷新报告</button>
@@ -179,6 +184,20 @@
     <p id="deleteHint"></p>
     <p id="deleteError" class="error" role="alert" hidden></p>
     <div class="buttons"><button class="secondary" data-close>取消</button><button id="confirmDelete" class="primary danger">永久删除</button></div>
+  </dialog>
+  <dialog id="renameDialog" aria-labelledby="renameTitle">
+    <form id="renameForm">
+      <h2 id="renameTitle">重命名报告</h2>
+      <p id="renameCurrent"></p>
+      <label for="renameInput">报告名称</label>
+      <input id="renameInput" maxlength="80" autocomplete="off" placeholder="例如，性能评审" autofocus>
+      <p>留空恢复默认名称。改名不影响报告内容、链接和阅读记录。</p>
+      <p class="error" id="renameError" role="alert" hidden></p>
+      <div class="buttons">
+        <button type="button" data-close class="secondary">取消</button>
+        <button id="saveName" class="primary">保存名称</button>
+      </div>
+    </form>
   </dialog>
   <dialog id="evidence" aria-label="查看依据">
     <h2>查看依据<button class="icon" data-close aria-label="关闭"><i data-icon="close"></i></button></h2>
@@ -243,8 +262,8 @@
       <h2 id="questionEditTitle">添加疑问</h2>
       <p id="questionLocation"></p>
       <blockquote id="questionQuote"></blockquote>
-      <label for="questionInput">哪里没看懂？</label>
-      <textarea id="questionInput" rows="4" maxlength="2000" required autofocus placeholder="例如，为什么要先清除深度？如果不清除，画面会怎样？"></textarea>
+      <label id="questionPrompt" for="questionInput">哪里没看懂？</label>
+      <textarea id="questionInput" rows="4" maxlength="2000" required autofocus></textarea>
       <div class="buttons">
         <button class="secondary" type="button" data-close>取消</button>
         <button id="saveQuestion" class="primary">保存疑问</button>
@@ -253,7 +272,10 @@
   </dialog>
   <dialog id="questionList" aria-labelledby="questionTitle">
     <h2 id="questionTitle">阅读疑问<button class="icon" data-close aria-label="关闭"><i data-icon="close"></i></button></h2>
-    <p id="questionReport"></p>
+    <div class="question-heading">
+      <p id="questionReport"></p>
+      <button id="askOverallFromList" class="link">＋ 整体提问</button>
+    </div>
     <div id="questionCards"></div>
     <div class="question-footer">
       <div id="questionStatus" role="status"></div>
@@ -291,6 +313,10 @@
           <option value="files">仅文件修改说明</option>
         </select>
       </div>
+    </div>
+    <div id="newLabelField" hidden>
+      <label for="newLabel">报告名称（可选）</label>
+      <input id="newLabel" maxlength="80" autocomplete="off" placeholder="例如，性能评审、业务讲解">
     </div>
     <p id="upgradeHint" hidden></p>
     <details id="taskPreferences" hidden>

@@ -92,6 +92,9 @@ def handle(route, data, initial):
         return report.listing(field("path"), field("sha"))
     if route == "/api/guide":
         return report.load_report(field("path"), field("sha"), field("name"))
+    if route == "/api/guide/rename":
+        return report.rename(field("path"), field("sha"), field("name"), field("stamp"),
+                             field("previous"), field("label"))
     if route == "/api/guide/delete-permanently":
         return report.delete(field("path"), field("sha"), field("name"), field("stamp"))
     if route == "/api/history":

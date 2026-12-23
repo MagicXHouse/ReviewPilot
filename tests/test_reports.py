@@ -633,6 +633,48 @@ class ReaderTests(unittest.TestCase):
         with self.assertRaises(ReviewError):
             report.new_path(self.repo, self.sha, "../elsewhere")
 
+    def test_display_label_is_separate_from_the_report_and_edit_version(self):
+        path = report.new_path(self.repo, self.sha, "codex", "  性能评审  ")
+        path.write_text(json.dumps(self.doc))
+        before = path.read_bytes()
+        version = report.load_report(self.repo, self.sha, path.stem)["version"]
+        draft = report.make_draft(path, version)
+        def entry():
+            return report.listing(self.repo, self.sha)["entries"][0]
+
+        self.assertEqual(entry()["label"], "性能评审")
+        params = dict(path=str(self.repo), sha=self.sha, name=path.stem, stamp=entry()["stamp"],
+                      previous="性能评审", label="业务讲解")
+        app.handle("/api/guide/rename", params, "")
+        self.assertEqual(entry()["label"], "业务讲解")
+        self.assertEqual(entry()["stamp"], params["stamp"])
+        self.assertEqual(path.read_bytes(), before)
+        with self.assertRaisesRegex(ReviewError, "刷新"):
+            app.handle("/api/guide/rename", params, "")
+        for label in ["a\nb", "x"*81]:
+            with self.assertRaises(ReviewError):
+                report.save_label(path, label)
+        params.update(previous="业务讲解", label="")
+        app.handle("/api/guide/rename", params, "")
+        self.assertEqual(entry()["label"], "")
+        self.assertFalse(report.label_path(path).exists())
+        self.doc["report"]["title"] = "改写之后"
+        draft.write_text(json.dumps(self.doc))
+        report.apply_draft(self.repo, self.sha, path.stem, draft)
+        with self.assertRaisesRegex(ReviewError, "刷新"):
+            app.handle("/api/guide/rename", params, "")
+
+    def test_new_report_label_cli_and_deletion(self):
+        with patch("sys.argv", ["report.py", "--repo", str(self.repo), "--head", self.sha,
+                                "--new", "codex", "--label=性能评审"]), patch("builtins.print") as output:
+            report.main()
+        path = Path(output.call_args.args[0])
+        self.assertEqual(report.read_label(path), "性能评审")
+        self.assertEqual(report.listing(self.repo, self.sha)["entries"], [])
+        path.write_text(json.dumps(self.doc))
+        report.delete(str(self.repo), self.sha, path.stem, report.revision(path))
+        self.assertFalse(report.label_path(path).exists())
+
     def test_permanent_delete_checks_revision_and_requires_new_confirmation(self):
         self.write(self.doc)
         params = dict(path=str(self.repo), sha=self.sha, name="main")

@@ -44,6 +44,13 @@ function briefExamples(brief) {
   return brief.examples ?? [brief.example];
 }
 
+function reportLabelOption(input, windows) {
+  const label = input.trim();
+  if (!label) return "";
+  const escaped = windows ? label.replace(/['‘’]/g,"'$&") : label.replaceAll("'","'\\''");
+  return " --label='"+escaped+"'";
+}
+
 // Read old browser-only drafts without migrating them, modifying the source or importing stale text.
 function reportEditions(data, saved) {
   if (data.original) return {original:data.original,polished:data};
@@ -180,7 +187,8 @@ const reader = (() => {
     $("summary").replaceChildren();
     $("paper").replaceChildren();
     $("guideError").hidden = $("reportNames").hidden = $("reportCount").hidden = true;
-    $("deleteGuide").hidden = true;
+    $("renameGuide").hidden = $("deleteGuide").hidden = true;
+    $("renameDialog").close();
     $("deleteModal").close();
     $("reportState").textContent = "";
     $("task").close();
@@ -211,7 +219,7 @@ const reader = (() => {
     $("scopeLabel").textContent = "划选修改说明或代码，添加阅读疑问";
     if (history) {
       readingQuestions.show(null);
-      questionHistory.open(manifest.directory,snapshot.sha);
+      questionHistory.open(manifest.directory,snapshot.sha,$("reportNames").options);
     } else if (diff) showFile(changedFiles.current());
     else if (documentData) renderSummary();
     else readingQuestions.show(null);
@@ -237,7 +245,7 @@ const reader = (() => {
     if (!manifest.entries.some(item=>item.name==="main")) attachPendingQuestions(prefix,"@pending",true);
     if (data) attachPendingQuestions(prefix,name,false);
     return readingQuestions.bind(prefix+name,data?.version || "",
-      snapshot.sha.slice(0,10)+" · "+(data ? reportLabel(manifest.entries.find(e=>e.name===name)) : "尚无报告"),jumpToQuestion,
+      snapshot.sha.slice(0,10)+" · "+(data ? $("reportNames").selectedOptions[0].text : "尚无报告"),jumpToQuestion,
       (rewrite,items,batch)=>task(rewrite ? "upgrade" : "answer",null,items,batch),data?.resolved);
   }
   function setComparison(data, preview, wide=false) {
@@ -309,7 +317,7 @@ const reader = (() => {
           const item = items[pick.selectedIndex];
           if (!item || item.head === target.sha || target !== snapshot) return;
           confirmDeletion({path:params.path,sha:item.head,name:item.name,stamp:item.stamp},
-            item.title,()=>find(previous,item));
+            labels[pick.selectedIndex]+" · "+item.title,()=>find(previous,item));
         };
         pick.onchange = ()=>compare(items[pick.selectedIndex],cli);
         pick.onchange();
@@ -386,7 +394,8 @@ const reader = (() => {
         throw new Error("阅读偏好组件未加载，请重启 ReviewPilot 服务并刷新页面。");
       }
       const oldCount = manifest?.entries.length;
-      const changed = !manifest || manifest.entries.some((e,i)=>info.entries[i]?.name !== e.name || info.entries[i]?.stamp !== e.stamp);
+      const changed = !manifest || manifest.entries.some((e,i)=>info.entries[i]?.name !== e.name ||
+        info.entries[i]?.stamp !== e.stamp || info.entries[i]?.label !== e.label);
       manifest = info;
       const items = [...info.entries].sort((a,b)=>reportTime(b)-reportTime(a));
       const select = $("reportNames");
@@ -407,13 +416,15 @@ const reader = (() => {
       if (force || changed || oldCount !== items.length || selected?.name !== currentName) {
         const labels = reportLabels(items);
         select.replaceChildren(...items.map((item,i)=>new Option(labels[i],item.name,false,item===selected)));
+        select.title = select.selectedOptions[0]?.text || "";
+        if (documentData && selected?.name===currentName) $("questionReport").textContent = snapshot.sha.slice(0,10)+" · "+select.title;
         $("reportCount").textContent = items.length + " 份报告";
         $("reportCount").hidden = items.length < 2;
         if (oldCount && oldCount < items.length && selected?.name === currentName) {
           toast("发现新报告，可在下拉框切换");
         }
       }
-      select.hidden = $("deleteGuide").hidden = !items.length;
+      select.hidden = $("renameGuide").hidden = $("deleteGuide").hidden = !items.length;
       if (!selected) {
         if (!force && oldCount === 0 && !currentName) return;
         firstOpen = false;
@@ -496,13 +507,41 @@ const reader = (() => {
   }
   async function observe() {
     if (!document.hidden && !$("reportBar").hidden && snapshot && manifest &&
-        !$("deleteModal").open && !$("questionEditor").open && !$("answerEditor").open &&
+        !$("deleteModal").open && !$("renameDialog").open && !$("questionEditor").open && !$("answerEditor").open &&
         !busy) await sync();
     setTimeout(observe, 2600);
   }
   setTimeout(observe, 2600);
   $("reloadGuide").onclick = () => sync(true);
   $("reportNames").onchange = () => sync(true, $("reportNames").value);
+  $("renameGuide").onclick = ()=>{
+    const item = manifest?.entries.find(entry=>entry.name===currentName);
+    if (!item || $("reportNames").value!==currentName || busy) return;
+    const target = snapshot, input = $("renameInput"), error = $("renameError");
+    const params = {path:repo.path,sha:target.sha,name:item.name,stamp:item.stamp,previous:item.label || ""};
+    $("renameCurrent").textContent = $("reportNames").selectedOptions[0].text;
+    input.value = params.previous;
+    error.hidden = true;
+    $("renameForm").onsubmit = async e=>{
+      e.preventDefault();
+      if (busy || target!==snapshot) return;
+      busy = $("saveName").disabled = true;
+      try {
+        const saved = await api("guide/rename",{...params,label:input.value.trim()});
+        if (target!==snapshot) return;
+        $("renameDialog").close();
+        await sync();
+        toast(saved.label ? "报告已重命名" : "已恢复默认名称");
+      } catch (err) {
+        error.textContent = err.message;
+        error.hidden = false;
+      } finally {
+        busy = $("saveName").disabled = false;
+      }
+    };
+    $("renameDialog").showModal();
+    input.select();
+  };
   $("deleteModal").onclose = ()=>{ deleting = null; };
   function confirmDeletion(target,title,refreshHistory) {
     if (busy) return;
@@ -519,7 +558,8 @@ const reader = (() => {
   }
   $("deleteGuide").onclick = () => {
     if (!currentName || !stamp || $("reportNames").value !== currentName) return;
-    confirmDeletion({path:repo.path,sha:snapshot.sha,name:currentName,stamp},documentData?.report.title);
+    confirmDeletion({path:repo.path,sha:snapshot.sha,name:currentName,stamp},
+      [$("reportNames").selectedOptions[0].text,documentData?.report.title].filter(Boolean).join(" · "));
   };
   $("confirmDelete").onclick = async () => {
     busy = $("confirmDelete").disabled = true;
@@ -589,6 +629,14 @@ const reader = (() => {
   function showQuestions(root,place) {
     readingQuestions.show(root,{...place,commitTitle:snapshot.title,style:displayed?.report.style},displayed?.version);
   }
+  $("askOverall").onclick = $("askOverallFromList").onclick = ()=>{
+    const snap = documentData?.snapshot;
+    readingQuestions.addOverall({
+      head:snapshot.sha,base:snap ? snap.base : snapshot.parents[0] || null,
+      compareMode:snap?.compareMode || "commit",commitTitle:snapshot.title,
+      style:displayed?.report.style,version:displayed?.version || ""
+    });
+  };
   function showFile(file) {
     if (view!=="diff") return;
     $("fileNote").scrollTop = 0;
@@ -950,6 +998,8 @@ const reader = (() => {
     $("taskPreview").open = false;
     const hasFiles = !!selectedReport?.report.fileReviews?.some(f=>f.description);
     const scope = $("polishScope");
+    const newLabel = $("newLabel");
+    newLabel.value = "";
     scope.value = hasFiles ? "all" : "summary";
     scope.disabled = !hasFiles;
     let readProfile, lastKind;
@@ -961,6 +1011,7 @@ const reader = (() => {
       const profile = readProfile();
       if (lastKind!==kind) {
         lastKind = kind;
+        $("newLabelField").hidden = !creating && !inheriting;
         $("polishOptions").hidden = !polishing;
         $("materials").hidden = $("focus").hidden = $("focusLabel").hidden = polishing;
         $("taskPreferences").hidden = !customize;
@@ -1002,7 +1053,7 @@ const reader = (() => {
       }
       if (questions) {
         instruction.push(existing ? "当前报告 "+quotePath(currentFile)+"，版本 "+selectedReport.version :
-          "尚无报告，按清单和 Git 快照直接解答代码问题。",prompts.answer.questions.format,
+          "尚无报告，按清单和 Git 快照直接解答整体或代码疑问。",prompts.answer.questions.format,
           questions.map(q=>quote(q)).join("\n"));
       } else if (!creating && !polishing) {
         if (existing && view==="diff" && !context) {
@@ -1017,7 +1068,8 @@ const reader = (() => {
           " --head " + snap.head;
         const requirePriorities = !questions && ["create","inherit","files","upgrade","rate"].includes(kind);
         if (requirePriorities) instruction.push(prompts.create.priorities);
-        if (creating || inheriting) instruction.push(prompts.create.allocate+"\n"+cli+" --new AGENT");
+        if (creating || inheriting) instruction.push(prompts.create.allocate+"\n"+cli+" --new AGENT"+
+          reportLabelOption(newLabel.value,info.cli.includes("\\")));
         if (inheriting) {
           const {origin,cli:script,oldBase} = context;
           const run = "python "+quotePath(script)+" --repo "+quotePath(targetRepo)+" --head "+snap.head+
@@ -1064,6 +1116,7 @@ const reader = (() => {
       $("copyTask").disabled = !$("materials").hidden && ($("materialPath").disabled || !!$("materialPath").value.trim());
     };
     scope.onchange = build;
+    newLabel.oninput = build;
     $("focus").oninput = build;
     setupMaterials(build);
     $("task").showModal();

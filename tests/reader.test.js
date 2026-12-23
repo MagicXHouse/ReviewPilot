@@ -156,6 +156,60 @@ test("answers and rewrites keep context without asking for a full report",()=>{
   }
 });
 
+test("whole-change questions share a batch with selections without fabricating a quote",()=>{
+  const base = "a".repeat(40), head = "b".repeat(40);
+  const overall = {part:"overall",number:1,location:"整体疑问",version:"v1",understood:false,
+    question:"为什么这次只加测试？",base,head,compareMode:"range",commitTitle:"变更",answer:"私下记录"};
+  const local = {number:2,question:"什么含义？",quote:"一次",claimId:"why",version:"v2",understood:false};
+  const [first,second] = context.questionBatch([overall,local],false,"v2");
+  assert.equal(first.part,"overall");
+  assert.equal(first.compareMode,"range");
+  assert.equal(first.base,base);
+  assert.equal(first.head,head);
+  assert.equal(first.reportChanged,true);
+  assert.equal(context.overallLocation(overall),"aaaaaaaaaa → bbbbbbbbbb · 变更");
+  assert.equal(context.questionOffset("任意文本",overall,"v1"),-1);
+  for (const field of ["answer","path","ranges","quote","claimId","pageId"]) assert.ok(!(field in first));
+  assert.equal(second.claimId,"why");
+  assert.equal(second.quote,"一次");
+  Object.assign(overall,{understood:true,batch:"b",batchVersion:"v2"});
+  const rewrite = context.questionBatch([overall,local],true,"v2");
+  assert.equal(rewrite.length,1);
+  assert.equal(rewrite[0].part,"overall");
+  const items = [overall,local];
+  const keep = context.remainingQuestions(items,{batch:"b",source:"v2",numbers:[1]});
+  const saved = context.archiveQuestions(items,q=>!keep.includes(q),true,100);
+  assert.ok(saved[0].rewritten && saved[0].archivedAt);
+  assert.equal(saved[1],local);
+  assert.equal(context.questionBatch(saved,true,"v2").length,0);
+});
+
+test("whole-change questions are searchable, answerable and archivable before a report exists",()=>{
+  const data = memoryStorage(), prefix = "rp:questions:repo/", sha = "b".repeat(40);
+  const scope = prefix+sha+"/", key = scope+"@pending";
+  const q = {part:"overall",head:sha,version:"",number:1,question:"谁要改配置？",understood:false};
+  data.set(key,JSON.stringify([q,{...q,number:2,question:"如何验证？"}]));
+  const rows = ()=>context.historyEntries(context.localStorage,prefix).entries;
+  const first = rows().find(r=>r.item.number===1);
+  assert.equal(first.part,"overall");
+  assert.ok(context.replaceHistoryItem(context.localStorage,first,context.withAnswer(q,"本地回答")));
+  const archived = context.archiveQuestions(JSON.parse(data.get(key)),item=>item.number===1,false,100);
+  data.set(key,JSON.stringify(archived));
+  context.attachPendingQuestions(scope,"published",false);
+  assert.equal(rows().length,2);
+  assert.equal(rows().find(r=>r.status==="waiting").report,"published");
+  const result = context.filterHistory(rows(),{part:"overall",query:"本地回答",status:"archived"});
+  assert.equal(result.length,1);
+  assert.equal(result[0].key,key);
+  const prompts = JSON.parse(fs.readFileSync(path.join(__dirname,"../web/tasks.json"),"utf8"));
+  const sample = JSON.parse(context.analysisPrompt(prompts.history,result,true).split("\n").at(-1));
+  assert.equal(sample.source,"整体疑问");
+  assert.equal(sample.question,q.question);
+  assert.ok(!("quote" in sample) && !("answer" in sample));
+  assert.match(prompts.answer.questions.format,/overall/);
+  assert.match(prompts.upgrade.questions.action,/整体疑问.*摘要/);
+});
+
 test("question batches retain old and new line segments and the renamed path",()=>{
   const rows = [{old:5,new:10},{old:6},{new:11},{new:23}].map(dataset=>({dataset}));
   const ranges = context.diffRanges(rows);
@@ -254,6 +308,26 @@ test("new labels survive an edit, legacy labels stay readable and duplicates are
   assert.match(context.reportLabel({...item,name:"claude-0123456789abcdef"}),/^Claude · /);
   const pair = context.reportLabels([item,{...item,name:"codex-1751234567-abcdef12"}]);
   assert.notEqual(pair[0],pair[1]);
+  assert.match(pair[0],/^Codex 1 · /);
+  assert.match(pair[1],/^Codex 2 · /);
+});
+
+test("display names distinguish agents and do not change their stable IDs",()=>{
+  const first = {name:"codex-1751234567-1234abcd",style:"专业简洁",head:"a"};
+  const second = {...first,name:"codex-1751234587-01234567",style:"通俗直白"};
+  const labels = context.reportLabels([second,first,{...second,head:"b"}]);
+  assert.match(labels[0],/^Codex 2 · 通俗直白/);
+  assert.match(labels[1],/^Codex 1 · 专业简洁/);
+  assert.match(labels[2],/^Codex · /);
+  const names = context.reportLabels([{...first,label:"性能评审"},{...second,label:"业务讲解"}]);
+  assert.match(names[0],/^性能评审 · Codex · /);
+  assert.match(names[1],/^业务讲解 · Codex · /);
+  assert.equal(first.name,"codex-1751234567-1234abcd");
+  const twins = context.reportLabels([{...first,label:"性能"},{...second,label:"性能"}]);
+  assert.match(twins[1],/^性能 · Codex 2 · /);
+  assert.equal(context.reportLabelOption("  ",true),"");
+  assert.equal(context.reportLabelOption(" O'Brien 评审 ",true)," --label='O''Brien 评审'");
+  assert.equal(context.reportLabelOption("O'Brien",false)," --label='O'\\''Brien'");
 });
 
 test("unbound code questions attach only once without moving legacy report questions",()=>{

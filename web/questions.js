@@ -20,7 +20,7 @@ function attachPendingQuestions(prefix, name, legacy) {
     const remaining = old.filter(q=>!moving.includes(q));
     if (remaining.length) localStorage.setItem(pending,JSON.stringify(remaining));
     else localStorage.removeItem(pending);
-  } catch { toast("暂时无法接续之前的代码疑问，请检查浏览器存储。"); }
+  } catch { toast("暂时无法接续之前的疑问，请检查浏览器存储。"); }
 }
 
 // Keep the original passage even if the report is later replaced.
@@ -33,7 +33,7 @@ function questionAnchor(text, start, end) {
 }
 
 function questionOffset(text, item, version) {
-  if (item.version!==version) return -1;
+  if (item.part==="overall" || item.version!==version) return -1;
   const {start,before,quote,after} = item;
   const context = before+quote+after;
   if (start>=before.length && text.startsWith(context,start-before.length)) return start;
@@ -42,11 +42,13 @@ function questionOffset(text, item, version) {
 }
 
 function questionBatch(items, rewrite, version) {
-  return items.filter(q=>!q.archivedAt && q.understood===rewrite).map(q=>({
-    number:q.number, location:q.location, pageId:q.pageId, blockId:q.blockId, claimId:q.claimId,
-    ...(q.path && {path:q.path,previous:q.previous,part:q.part,head:q.head,base:q.base,ranges:q.ranges}),
-    quote:q.quote, question:q.question, sourceVersion:q.version, reportChanged:q.version!==version
-  }));
+  return items.filter(q=>!q.archivedAt && q.understood===rewrite).map(q=>{
+    const item = {number:q.number,location:q.location,question:q.question,
+      sourceVersion:q.version,reportChanged:q.version!==version};
+    if (q.part==="overall") return {...item,part:q.part,base:q.base,head:q.head,compareMode:q.compareMode};
+    return {...item,quote:q.quote,pageId:q.pageId,blockId:q.blockId,claimId:q.claimId,
+      ...(q.path && {path:q.path,previous:q.previous,part:q.part,head:q.head,base:q.base,ranges:q.ranges})};
+  });
 }
 
 // Diff rows have independent line numbers. A selection may straddle a replacement or several hunks.
@@ -131,7 +133,7 @@ const readingQuestions = (() => {
     return range;
   }
   function sameView(q) {
-    return current && q.view===current.place.view && q.pageId===current.place.pageId &&
+    return current && q.part!=="overall" && q.view===current.place.view && q.pageId===current.place.pageId &&
       q.filter===current.place.filter && (q.view!=="diff" ||
         (q.path===current.place.path && q.base===current.place.base && q.head===current.place.head));
   }
@@ -214,11 +216,23 @@ const readingQuestions = (() => {
     edit(selected);
   };
 
+  function addOverall(context) {
+    if (!key) return;
+    dismiss();
+    window.getSelection().removeAllRanges();
+    edit({...context,part:"overall",location:questionSources.overall,understood:false});
+  }
+
   function edit(item) {
     editing = item;
-    $("questionEditTitle").textContent = item.question ? "编辑疑问" : "添加疑问";
-    $("questionLocation").textContent = item.location;
-    $("questionQuote").textContent = item.quote;
+    const overall = item.part==="overall";
+    $("questionEditTitle").textContent = item.question ? "编辑疑问" : overall ? "整体提问" : "添加疑问";
+    $("questionLocation").textContent = overall ? overallLocation(item) : item.location;
+    $("questionQuote").hidden = overall;
+    $("questionQuote").textContent = item.quote || "";
+    $("questionPrompt").textContent = overall ? "关于这次改动，你想弄清什么？" : "哪里没看懂？";
+    input.placeholder = overall ? "例如，这套方案能发现哪些问题？还有哪些情况测不到？"
+      : "例如，为什么要先清除深度？如果不清除，画面会怎样？";
     input.value = item.question || "";
     input.oninput();
     editor.showModal();
@@ -228,7 +242,8 @@ const readingQuestions = (() => {
   $("questionForm").onsubmit = e=>{
     e.preventDefault();
     if (!editing || !input.value.trim()) return;
-    if (!items.includes(editing)) {
+    const adding = !items.includes(editing);
+    if (adding) {
       editing.number = (items.at(-1)?.number || 0)+1;
       editing.createdAt = Date.now();
       items.push(editing);
@@ -237,6 +252,7 @@ const readingQuestions = (() => {
     editing.question = input.value.trim();
     editor.close();
     persist();
+    if (panel.open && adding) $("questionCards").lastElementChild?.scrollIntoView({block:"nearest"});
     if (!panel.open) toast(unsaved ? "无法保存到本机，疑问仅在当前页保留" : "已添加到阅读疑问");
   };
   function readSaved() {
@@ -303,12 +319,18 @@ const readingQuestions = (() => {
     const cards = $("questionCards");
     cards.replaceChildren();
     const open = active();
-    if (!open.length) cards.append(el("p","选中 AI 摘要、文件修改说明或代码，点「添加疑问」。","questions-empty"));
+    if (!open.length) cards.append(el("p","点「整体提问」直接问这次改动。想问具体内容时，选中摘要、修改说明或代码，点「添加疑问」。","questions-empty"));
     for (const item of open) {
       const card = el("section",undefined,"question-card");
-      card.append(link("#"+item.number+"　"+item.location,()=>locate(item)));
-      if (item.part!=="code" && item.version!==version) card.append(el("small","报告已更新 · 以下为原文快照","old-quote"));
-      card.append(el("blockquote",item.quote),el("p",item.question));
+      const heading = "#"+item.number+"　"+item.location;
+      if (item.part==="overall") {
+        card.append(el("strong",heading));
+      } else {
+        card.append(link(heading,()=>locate(item)));
+        if (item.part!=="code" && item.version!==version) card.append(el("small","报告已更新 · 以下为原文快照","old-quote"));
+        card.append(el("blockquote",item.quote));
+      }
+      card.append(el("p",item.question));
       const actions = el("div",undefined,"question-actions");
       const label = el("label"), check = el("input");
       check.type = "checkbox";
@@ -344,7 +366,7 @@ const readingQuestions = (() => {
     $("clearUnderstood").hidden = !understood;
     $("questionStatus").textContent = unsaved ? "无法保存到本机，刷新后可能丢失。" :
       !$("guideError").hidden ? "当前报告校验失败，请先修复再改写。" :
-      !version ? "可直接解答代码疑问。生成报告后才能改写文件说明。" : "";
+      !version ? "可直接解答整体和代码疑问。生成报告后才能写回。" : "";
   }
   $("questions").onclick = ()=>{
     dismiss();
@@ -374,7 +396,7 @@ const readingQuestions = (() => {
     }
   };
   function bind(reportKey,reportVersion,label,onJump,onSend,receipt) {
-    $("questions").hidden = !reportKey;
+    $("questionTools").hidden = !reportKey;
     if (key!==reportKey) {
       panel.close();
       editor.close();
@@ -399,14 +421,20 @@ const readingQuestions = (() => {
     }
     refresh();
   }
-  return {bind,show,storageChanged};
+  return {bind,show,addOverall,storageChanged};
 })();
 
-const questionSources = {summary:"AI 摘要",description:"修改说明",code:"代码"};
+const questionSources = {overall:"整体疑问",summary:"AI 摘要",description:"修改说明",code:"代码"};
 const questionStates = {waiting:"待解答",understood:"已理解",rewritten:"已改写",archived:"手动归档"};
 
+function overallLocation(item) {
+  const scope = item.compareMode==="range" && item.base ? item.base.slice(0,10)+" → "+item.head.slice(0,10)
+    : item.head?.slice(0,10);
+  return [scope,item.commitTitle].filter(Boolean).join(" · ") || questionSources.overall;
+}
+
 // Read existing lists directly so questions from older reports do not need migration or a second copy.
-function historyEntries(storage, prefix) {
+function historyEntries(storage, prefix, labels = new Map()) {
   const entries = [];
   let skipped = 0;
   for (let i=0;i<storage.length;i++) {
@@ -417,11 +445,11 @@ function historyEntries(storage, prefix) {
     try {
       const list = JSON.parse(storage.getItem(key));
       for (const item of list) {
-        if (typeof item?.question!=="string" || typeof item.quote!=="string") continue;
+        if (typeof item?.question!=="string" || (item.part!=="overall" && typeof item.quote!=="string")) continue;
         const status = item.archivedAt ? item.rewritten ? "rewritten" : "archived" :
           item.understood ? "understood" : "waiting";
-        const part = item.part==="code" || item.part==="description" ? item.part : "summary";
-        entries.push({key,sha:match[1],report:match[2],item,status,part,time:item.archivedAt || item.createdAt || 0});
+        const part = Object.hasOwn(questionSources,item.part) ? item.part : "summary";
+        entries.push({key,sha:match[1],report:match[2],displayName:labels.get(key),item,status,part,time:item.archivedAt || item.createdAt || 0});
       }
     } catch { skipped++; }
   }
@@ -434,7 +462,7 @@ function filterHistory(entries,{sha,part,status,query}) {
   return entries.filter(row=>{
     if ((sha && sha!==row.sha) || (part && part!==row.part) || (status && status!==row.status)) return false;
     const q = row.item;
-    return !text || [q.question,q.answer,q.quote,q.path,q.location,q.commitTitle,q.style,row.sha,row.report]
+    return !text || [q.question,q.answer,q.quote,q.path,q.location,q.commitTitle,q.style,row.sha,row.report,row.displayName]
       .some(field=>typeof field==="string" && field.toLowerCase().includes(text));
   });
 }
@@ -461,13 +489,14 @@ function analysisPrompt(rules,entries,includeQuotes) {
   const samples = entries.map(({sha,item,part,status},i)=>JSON.stringify({
     number:i+1,commit:sha.slice(0,10),source:questionSources[part],status:questionStates[status],
     style:item.style,question:item.question,
-    ...(includeQuotes && {quote:item.quote.length>500 ? item.quote.slice(0,500)+"…（截断）" : item.quote})
+    ...(includeQuotes && part!=="overall" && {quote:item.quote.length>500 ? item.quote.slice(0,500)+"…（截断）" : item.quote})
   }));
   return [rules.action,rules.method,rules.output,samples.join("\n")].join("\n\n");
 }
 
 const questionHistory = (() => {
   let prefix, head, entries = [], filtered = [], skipped = 0;
+  const labels = new Map();
   const list = $("historyRecords"), query = $("historyQuery"), scope = $("historyScope");
   const source = $("historySource"), status = $("historyStatus");
   function remove(row) {
@@ -529,7 +558,8 @@ const questionHistory = (() => {
     if (time) meta.append(el("time",new Date(time).toLocaleString("zh-CN",{hour12:false})));
     top.append(label,el("strong",q.question),meta);
     const body = el("div",undefined,"history-passage");
-    body.append(el("div",q.location || q.path || questionSources[part]),el("blockquote",q.quote));
+    if (part==="overall") body.append(el("div",overallLocation(q)));
+    else body.append(el("div",q.location || q.path || questionSources[part]),el("blockquote",q.quote));
     const answer = el("section",undefined,"history-answer");
     const heading = el("div"), edit = el("button",q.answer ? "编辑回答" : "添加回答","link");
     edit.onclick = ()=>editAnswer(row,details);
@@ -540,7 +570,8 @@ const questionHistory = (() => {
     const name = report==="@pending" ? "提问时暂无报告" : report==="main" ? "历史报告" : report;
     const del = el("button","删除","link");
     del.onclick = ()=>remove(row);
-    foot.append(el("span",[name,q.style,"#"+q.number].filter(Boolean).join(" · ")),del);
+    const reportName = row.displayName || [name,q.style].filter(Boolean).join(" · ");
+    foot.append(el("span",reportName+" · #"+q.number),del);
     body.append(foot);
     details.append(top,body);
     return details;
@@ -567,7 +598,7 @@ const questionHistory = (() => {
     list.scrollTop = 0;
     if (!entries.length) {
       const empty = el("div",undefined,"history-empty");
-      empty.append(el("h2","还没有历史问题"),el("p","在 AI 摘要或精读里选中原文，点「添加疑问」。保存后就能在这里找到，改写成功后也会保留。"),
+      empty.append(el("h2","还没有历史问题"),el("p","在 AI 摘要或精读里点「整体提问」，或选中原文后点「添加疑问」。保存后就能在这里找到，改写成功后也会保留。"),
         el("p","问题多了，可以按来源筛选，点「分析提示词」整理给 Agent。"));
       list.append(empty);
     } else if (!filtered.length) list.append(el("p","没有匹配的问题，试试其他关键词或重置筛选。","questions-empty"));
@@ -575,7 +606,7 @@ const questionHistory = (() => {
   }
   function refresh() {
     if (!prefix || $("questionHistory").hidden) return;
-    try { ({entries,skipped} = historyEntries(localStorage,prefix)); }
+    try { ({entries,skipped} = historyEntries(localStorage,prefix,labels)); }
     catch {
       entries = filtered = [];
       $("historyCount").textContent = "无法读取历史问题，请检查浏览器本地存储权限。";
@@ -589,9 +620,13 @@ const questionHistory = (() => {
     query.value = source.value = status.value = "";
     scope.value = "repo";
   }
-  function open(directory,sha) {
+  function open(directory,sha,options) {
     const repoPrefix = "rp:questions:"+directory.slice(0,-sha.length);
-    if (repoPrefix!==prefix) resetFilters();
+    if (repoPrefix!==prefix) {
+      labels.clear();
+      resetFilters();
+    }
+    for (const option of options) labels.set("rp:questions:"+directory+"/"+option.value,option.text);
     prefix = repoPrefix;
     head = sha;
     refresh();

@@ -118,20 +118,29 @@ function reportTime(entry) {
   const parts = /-(\d{10})-[a-f0-9]{8}$/.exec(entry.name);
   return parts ? Number(parts[1])*1000 : Number(entry.stamp?.split("-")[0] || 0)/1e6;
 }
-function reportLabel(entry) {
+function reportAgent(entry) {
   const tag = entry.name.replace(/-(?:\d{10}-[a-f0-9]{8}|[a-f0-9]{16})$/,"");
-  const agent = entry.name==="main" ? "历史报告" : tag.charAt(0).toUpperCase()+tag.slice(1);
+  return entry.name==="main" ? "历史报告" : tag.charAt(0).toUpperCase()+tag.slice(1);
+}
+function reportLabel(entry, agent=reportAgent(entry)) {
   const date = new Date(reportTime(entry));
   const day = date.toDateString()===new Date().toDateString() ? "今天" :
     date.getFullYear()+"/"+(date.getMonth()+1)+"/"+date.getDate();
-  return [agent,entry.style,day+" "+date.toTimeString().slice(0,5)].filter(Boolean).join(" · ");
+  return [entry.label,agent,entry.style,day+" "+date.toTimeString().slice(0,5)].filter(Boolean).join(" · ");
 }
 function reportLabels(items) {
-  const labels = items.map(reportLabel);
-  const seen = new Set(), repeated = new Set();
-  for (const label of labels) {
-    if (seen.has(label)) repeated.add(label);
-    seen.add(label);
+  const groups = new Map(), labels = [];
+  for (const [i,item] of items.entries()) {
+    const key = JSON.stringify([item.head,reportAgent(item),item.label || ""]);
+    if (!groups.has(key)) groups.set(key,[]);
+    groups.get(key).push(i);
   }
-  return labels.map((label,i)=>repeated.has(label) ? label+" · "+items[i].name.slice(-6) : label);
+  for (const group of groups.values()) {
+    group.sort((a,b)=>reportTime(items[a])-reportTime(items[b]) || items[a].name.localeCompare(items[b].name));
+    group.forEach((i,index)=>{
+      const suffix = group.length>1 ? " "+(index+1) : "";
+      labels[i] = reportLabel(items[i],reportAgent(items[i])+suffix);
+    });
+  }
+  return labels;
 }

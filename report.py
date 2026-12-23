@@ -22,6 +22,7 @@ STORE = HOME / "reports"
 SKILL = HOME / "skills" / "reviewpilot" / "SKILL.md"
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,59}")
 LIMIT = 2_000_000
+LABEL_LIMIT = 80
 
 
 def folder(root, head):
@@ -45,17 +46,70 @@ def revision(file):
     return f"{stat.st_mtime_ns}-{stat.st_size}-{stat.st_ino}"
 
 
-def new_path(root, head, agent):
+def label_path(target):
+    # Keep the display name independent of report hashes, draft paths and reading progress.
+    return target.with_name(f".{target.stem}.label")
+
+
+def clean_label(value):
+    value = value.strip()
+    require(len(value) <= LABEL_LIMIT and value.isprintable(),
+            f"报告名称请使用不超过 {LABEL_LIMIT} 个字符的单行文字。")
+    return value
+
+
+def read_label(target):
+    path = label_path(target)
+    if not path.is_file() or path.resolve() != path:
+        return ""
+    with suppress(OSError, UnicodeError, ReviewError):
+        with path.open("rb") as fp:
+            return clean_label(fp.read(4 * LABEL_LIMIT + 1).decode("utf-8"))
+    return ""
+
+
+def save_label(target, label):
+    value = clean_label(label)
+    path = label_path(target)
+    require(path.resolve() == path, "报告名称文件不能是链接。")
+    if not value:
+        path.unlink(missing_ok=True)
+    else:
+        pending = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
+        temp = Path(pending.name)
+        try:
+            with pending:
+                pending.write(value.encode("utf-8"))
+            temp.replace(path)
+        finally:
+            temp.unlink(missing_ok=True)
+    return value
+
+
+def rename(path, head, name, stamp, previous, label):
+    target = location(repository(path), head, name)
+    require(target.is_file() and revision(target) == stamp and read_label(target) == previous,
+            "报告或名称已变化，请刷新后再重命名。")
+    return dict(label=save_label(target, label))
+
+
+def new_path(root, head, agent, label=""):
     require(NAME.fullmatch(agent) and len(agent) <= 40,
             "Agent 标识请使用 1 至 40 位英文字母、数字、短横线或下划线。")
     path = location(root, head, f"{agent}-{int(time.time())}-{secrets.token_hex(4)}")
     path.parent.mkdir(parents=True, exist_ok=True)
-    require(not path.exists(), "报告名发生冲突，请重新生成。")
+    require(not path.exists() and not label_path(path).exists(), "报告名发生冲突，请重新生成。")
+    if label:
+        save_label(path, label)
     return path
 
 
 def delete(path, head, name, stamp):
-    return delete_file(location(repository(path), head, name), stamp)
+    target = location(repository(path), head, name)
+    result = delete_file(target, stamp)
+    with suppress(OSError):
+        label_path(target).unlink(missing_ok=True)
+    return result
 
 
 def delete_file(target, stamp):
@@ -85,7 +139,7 @@ def listing(root, head):
         for f in sorted(path.glob("*.json")):
             if NAME.fullmatch(f.stem) and not f.is_symlink() and f.is_file():
                 stamp = revision(f)
-                entries.append(dict(name=f.stem, stamp=stamp, style=report_style(f, stamp)))
+                entries.append(dict(name=f.stem, stamp=stamp, style=report_style(f, stamp), label=read_label(f)))
     except OSError as exc:
         raise ReviewError("暂时无法读取报告目录。") from exc
     return dict(directory=str(path), entries=entries, skill=str(SKILL), cli=str(HOME / "report.py"))
@@ -405,6 +459,7 @@ def main():
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--name", help="报告名，不带 .json")
     group.add_argument("--new", metavar="AGENT", help="为新报告生成唯一路径，参数为 Agent 简称")
+    parser.add_argument("--label", help="新报告在阅读器中的显示名称，不影响文件名")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--prepare", action="store_true", help="建立输出目录并打印目标路径")
     mode.add_argument("--draft", metavar="VERSION", help="按页面版本创建当前报告的修改草稿")
@@ -422,6 +477,8 @@ def main():
         parser.error("需要 --repo 和 --head")
     if args.name is None and args.new is None:
         parser.error("新建报告请指定 --new AGENT，已有报告请指定 --name NAME")
+    if args.label is not None and args.new is None:
+        parser.error("--label 仅用于 --new，已有报告请在阅读器里重命名")
     if args.require_priorities and (args.new or args.prepare or args.draft):
         parser.error("--require-priorities 用于校验报告或发布修改草稿")
     if args.polish and args.draft is None and args.apply is None:
@@ -434,7 +491,7 @@ def main():
         root = repository(args.repo)
         head = resolve(root, args.head)
         if args.new is not None:
-            print(new_path(root, head, args.new))
+            print(new_path(root, head, args.new, args.label or ""))
             return
         target = location(root, head, args.name)
         if args.draft is not None:

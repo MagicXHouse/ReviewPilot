@@ -32,6 +32,8 @@
     "fileReviews": [
       {
         "path": "src/discount.ts",
+        "priority": "high",
+        "reason": "订单刚好 100 元时实付金额会变，请确认活动规则是否包含等号。",
         "description": "结账时决定订单能否打折。比较金额时把等于门槛的情况也算进去，刚好满 100 元的顾客现在可以享受优惠。"
       }
     ],

@@ -223,6 +223,32 @@ class ReaderTests(unittest.TestCase):
         with self.assertRaisesRegex(ReviewError,"overview"):
             protocol.validate(doc)
 
+    def test_legacy_notes_can_be_read_and_rated_but_ratings_cannot_disappear(self):
+        doc = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+        doc["snapshot"] = self.doc["snapshot"]
+        item = doc["report"]["fileReviews"][0]
+        rating = {key: item.pop(key) for key in ("priority", "reason")}
+        self.write(doc)
+        unranked = self.output.read_bytes()
+        version = self.read()["version"]
+        with self.assertRaisesRegex(ReviewError, "priority.*discount.ts"):
+            report.verify_report(self.repo, self.sha, unranked, require_priorities=True)
+        draft = report.make_draft(self.output, version)
+        with self.assertRaisesRegex(ReviewError, "priority"):
+            report.apply_draft(self.repo, self.sha, "main", draft, require_priorities=True)
+        self.assertEqual(self.output.read_bytes(), unranked)
+        item.update(rating)
+        draft.write_text(json.dumps(doc))
+        backup = report.apply_draft(self.repo, self.sha, "main", draft, require_priorities=True)
+        self.assertEqual(backup.read_bytes(), unranked)
+        rated = self.read()
+        self.assertEqual(rated["report"]["fileReviews"], [item])
+        draft = report.make_draft(self.output, rated["version"])
+        draft.write_bytes(unranked)
+        with self.assertRaisesRegex(ReviewError, "priority"):
+            report.apply_draft(self.repo, self.sha, "main", draft)
+        self.assertEqual(self.read()["version"], rated["version"])
+
     def test_personal_file_notes_leave_the_public_report_untouched(self):
         doc = json.loads(EXAMPLE.read_text(encoding="utf-8"))
         doc["snapshot"] = self.doc["snapshot"]

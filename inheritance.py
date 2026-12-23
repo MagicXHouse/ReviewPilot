@@ -121,7 +121,7 @@ def publish(target, draft, root, info, old):
             and re.fullmatch(rf"\.{re.escape(target.stem)}\.[\w-]+\.inherit", draft.name),
             "请选择本次继承生成的草稿。")
     raw = report.read_bytes(draft)
-    data = report.verify_report(root, info["snapshot"]["head"], raw)
+    data = report.verify_report(root, info["snapshot"]["head"], raw, require_priorities=True)
     require(data["snapshot"] == info["snapshot"], "草稿的目标提交或父提交不正确。")
     origin = info["origin"]
     rev = data["report"].get("revision", {})

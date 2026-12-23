@@ -138,6 +138,12 @@ def indexed(items, label):
     return lookup
 
 
+def require_file_priorities(reviews, paths):
+    """Complete reports cover the Git inventory. Older reports can still be read."""
+    missing = set(paths) - {item["path"] for item in reviews if item.get("priority")}
+    require(not missing, "以下文件缺少阅读优先级 priority 和理由 reason " + "、".join(sorted(missing)[:8]))
+
+
 def validate(data):
     shape(data, SCHEMA)
     report = data["report"]

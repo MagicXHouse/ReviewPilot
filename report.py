@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 import time
 
-from protocol import REPORT_STYLES, SCHEMA, require, validate
+from protocol import REPORT_STYLES, SCHEMA, require, require_file_priorities, validate
 from repository import (RAW_LIMIT, SECRET_PATH, ReviewError, changes, git, git_process,
                         repository, resolve)
 
@@ -208,7 +208,7 @@ def personal_result(path, head, name, version, ticket):
     return {"report": data["report"]}
 
 
-def verify_report(root, head, raw):
+def verify_report(root, head, raw, *, require_priorities=False):
     try:
         data = json.loads(raw.decode("utf-8-sig"))
         json.dumps(data, ensure_ascii=False, allow_nan=False).encode()
@@ -230,10 +230,12 @@ def verify_report(root, head, raw):
         require(base and base != head and resolve(root, base) == base, "请指定有效的比较起点。")
         git(root, "merge-base", "--is-ancestor", base, head)
     ratings = data["report"].get("fileReviews", [])
-    if ratings or "overview" in data["report"]:
+    if require_priorities or ratings or "overview" in data["report"]:
         changed = {item["path"] for item in changes(root, head, base)}
         for item in ratings:
             require(item["path"] in changed, f"fileReviews 的 {item['path']} 不在报告比较范围内。")
+        if require_priorities:
+            require_file_priorities(ratings, changed)
         if "overview" in data["report"]:
             missing = changed - {item["path"] for item in ratings}
             require(not missing, "以下文件缺少修改说明 " + "、".join(sorted(missing)[:8]))
@@ -299,7 +301,7 @@ def make_draft(target, expected, *, personal=None, polish=None):
     return Path(draft.name)
 
 
-def apply_draft(root, head, name, draft, *, resolved=None, personal=None, polish=None):
+def apply_draft(root, head, name, draft, *, resolved=None, personal=None, polish=None, require_priorities=False):
     target = location(root, head, name)
     draft = Path(draft).absolute()
     purpose = re.escape(draft_purpose(personal, polish))
@@ -308,11 +310,14 @@ def apply_draft(root, head, name, draft, *, resolved=None, personal=None, polish
             "请使用当前报告的 --draft 命令返回的草稿路径。")
     expected = match.group(1)
     raw = read_bytes(draft)
-    data = verify_report(root, head, raw)
+    data = verify_report(root, head, raw, require_priorities=require_priorities)
     original = read_bytes(target)
     require(hashlib.sha256(original).hexdigest() == expected, "报告已被修改，未覆盖。")
     old = verify_report(root, head, original)
     require(old["snapshot"] == data["snapshot"], "草稿不能改变原报告的比较范围。")
+    # Even a partial update must never silently drop previously assigned priorities.
+    require_file_priorities(data["report"].get("fileReviews", []),
+                            (f["path"] for f in old["report"].get("fileReviews", []) if "priority" in f))
     if polish is not None:
         require(resolved is None, "润色不能清理疑问。")
         require(polish_structure(original, polish) == polish_structure(raw, polish),
@@ -397,6 +402,7 @@ def main():
     result.add_argument("--resolved", metavar="BATCH:NUMBERS", help="仅清理本次成功改写的疑问")
     result.add_argument("--personal", metavar="TICKET", help="生成个人阅读版，保留原报告")
     result.add_argument("--polish", choices=("summary", "files", "all"), help="仅润色摘要、文件说明或两者")
+    parser.add_argument("--require-priorities", action="store_true", help="校验每个变更文件都有阅读优先级和理由")
     parser.add_argument("--schema", action="store_true", help="输出完整 JSON Schema")
     args = parser.parse_args()
     if args.schema:
@@ -406,6 +412,8 @@ def main():
         parser.error("需要 --repo 和 --head")
     if args.name is None and args.new is None:
         parser.error("新建报告请指定 --new AGENT，已有报告请指定 --name NAME")
+    if args.require_priorities and (args.new or args.prepare or args.draft):
+        parser.error("--require-priorities 用于校验报告或发布修改草稿")
     if args.polish and args.draft is None and args.apply is None:
         parser.error("--polish 只能配合 --draft 或 --apply 使用")
     if args.resolved is not None and args.apply is None:
@@ -426,7 +434,7 @@ def main():
             return
         if args.apply is not None:
             result = apply_draft(root, head, args.name, args.apply, resolved=args.resolved,
-                                 personal=args.personal, polish=args.polish)
+                                 personal=args.personal, polish=args.polish, require_priorities=args.require_priorities)
             if args.personal is not None:
                 print(f"个人改写已就绪 {result}，原报告未改动。")
             else:
@@ -436,11 +444,12 @@ def main():
             target.parent.mkdir(parents=True, exist_ok=True)
             print(target)
         else:
-            data = load_report(root, head, args.name)
-            count = len(data["report"].get("fileReviews", []))
+            data = verify_report(root, head, read_bytes(target), require_priorities=args.require_priorities)
+            ratings = data["report"].get("fileReviews", [])
+            ranked = sum("priority" in f for f in ratings)
             total = len(changes(root, head, data["snapshot"]["base"]))
-            covered = sum("description" in f for f in data["report"].get("fileReviews", []))
-            print(f"OK · {len(data['sources'])} 处 Git 引用 · 修改说明 {covered}/{total} · 文件记录 {count}/{total}")
+            covered = sum("description" in f for f in ratings)
+            print(f"OK · {len(data['sources'])} 处 Git 引用 · 修改说明 {covered}/{total} · 阅读优先级 {ranked}/{total}")
     except (OSError, ReviewError) as exc:
         parser.error(str(exc))
 

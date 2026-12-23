@@ -931,6 +931,8 @@ const reader = (() => {
           instruction.push(prompts.create.reader,prompts.create.brief,prompts.create.detail);
         }
         if (kind==="files") instruction.push(prompts.create.detail);
+        const requirePriorities = !questions && ["create","inherit","files","upgrade","rate"].includes(kind);
+        if (requirePriorities) instruction.push(prompts.create.priorities);
         if (creating || inheriting) instruction.push(prompts.create.allocate+"\n"+cli+" --new AGENT");
         if (inheriting) {
           const {origin,cli:script,oldBase} = context;
@@ -942,7 +944,7 @@ const reader = (() => {
             "源报告有更新或新文件已存在时停止，禁止覆盖。说明本版判断变化、未验证项和新报告位置。");
         } else if (creating) {
           instruction.push("只向返回的新路径写入完整报告，完成后执行校验，修正问题再回复报告位置和未验证项。\n"+
-            cli+" --name NAME");
+            cli+" --name NAME --require-priorities");
         } else if (existing) {
           const edit = cli+" --name "+activeName;
           const mode = personal ? " --personal "+context.ticket : polishing ? " --polish "+scope.value : "";
@@ -951,7 +953,8 @@ const reader = (() => {
           if (batchId) instruction.push(prompts.upgrade.questions.receipt);
           instruction.push("仅编辑草稿。将 DRAFT_PATH 替换为命令返回的路径，保留引号。"+
             (personal ? "必须保留 --personal 参数，只生成个人版，原报告不变。" : "工具会核对 Git、备份原件并更新当前报告。")+"\n"+
-            edit+" --apply 'DRAFT_PATH'"+mode+(batchId ? " --resolved '"+batchId+":NUMBERS'" : ""),
+            edit+" --apply 'DRAFT_PATH'"+mode+(requirePriorities ? " --require-priorities" : "")+
+              (batchId ? " --resolved '"+batchId+":NUMBERS'" : ""),
             "校验错误只修草稿后重试。若版本已改变则停止并说明冲突，不要直接覆盖原件。"+
             (personal ? "简述采用的写法和改动文件。" : polishing ? "简述润色范围，给出旧版备份路径。" :
               "完成后给出旧版备份路径和最值得人验证的反例。"));
@@ -984,7 +987,7 @@ const reader = (() => {
     if (questions || personal) $("copyTask").click();
   }
   $("mission").onclick = () => task("create");
-  $("describeFiles").onclick = () => task(documentData ? "files" : currentName ? "correct" : "create");
+  $("describeFiles").onclick = () => task(documentData ? $("describeFiles").dataset.intent : currentName ? "correct" : "create");
   $("copyTask").onclick = async () => {
     try {
       await navigator.clipboard.writeText($("brief").value);

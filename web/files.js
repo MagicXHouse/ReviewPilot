@@ -9,7 +9,7 @@ const changedFiles = (() => {
     large:"超过文本预览的文件数量或路径预算，下面仅展示统计。"};
   let changes = [], entries = [], visible = [], patches = new Map(), ratings = new Map();
   let index = 0, filter = "all", range = false, manual = false, active = false;
-  let drawn, expanded = false;
+  let drawn, expanded = false, hasReport = false;
 
   function load(data, sameCommit, wide = false) {
     expanded = wide;
@@ -24,6 +24,7 @@ const changedFiles = (() => {
     changes = data.changes;
     patches = new Map(data.files.map(f=>[f.path,f]));
     if (!sameCommit) {
+      hasReport = false;
       $("priorityFilters").hidden = true;
       filter = "all";
       $("fileFilter").value = "";
@@ -36,7 +37,14 @@ const changedFiles = (() => {
   function attach(guide) {
     ratings = new Map((guide?.report.fileReviews || []).map(item=>[item.path,item]));
     range = guide?.snapshot.compareMode==="range";
+    hasReport = !!guide;
     const ranked = [...ratings.values()].some(item=>item.priority);
+    const missing = changes.some(f=>key(f)==="unknown");
+    const described = changes.every(f=>ratings.get(f.path)?.description);
+    const rateOnly = hasReport && missing && described;
+    $("describeFiles").textContent = !hasReport ? "生成报告" : rateOnly ? "补充优先级" :
+      missing ? "补充说明和优先级" : described ? "更新说明" : "补充说明";
+    $("describeFiles").dataset.intent = rateOnly ? "rate" : "files";
     $("priorityFilters").hidden = !ranked;
     if (!ranked || !changes.some(f=>key(f)===filter)) filter = "all";
     refreshFiles(manual);
@@ -54,7 +62,8 @@ const changedFiles = (() => {
   function key(f) { return ratings.get(f.path)?.priority || "unknown"; }
   function badge(f) {
     const b = el("span",priority[key(f)],"importance " + key(f));
-    b.hidden = $("priorityFilters").hidden;
+    b.hidden = !hasReport;
+    b.title = ratings.get(f.path)?.reason || "报告尚未评估此文件";
     return b;
   }
   function stats(f) {
@@ -70,7 +79,7 @@ const changedFiles = (() => {
     const options = entries.map(f=>{
       const option = new Option("",f.path);
       const text = f.path + (patches.get(f.path)?.clipped ? "  [片段]" : "");
-      if (!$("priorityFilters").hidden) option.append(badge(f)," ");
+      if (hasReport) option.append(badge(f)," ");
       option.append(stats(f)," ",el("span",text,"filePath"));
       return option;
     });
@@ -101,6 +110,7 @@ const changedFiles = (() => {
     const counts = {all:matches.length, high:0, medium:0, low:0, unknown:0};
     for (const item of matches) counts[key(item)]++;
     $("fileCount").textContent = "变更文件 · " + entries.length;
+    if (!counts.unknown && filter!=="unknown") delete counts.unknown;
     $("priorityFilters").replaceChildren(...Object.keys(counts).map(value=>{
       const b = el("button",(priority[value] || "全部")+" "+counts[value]);
       b.setAttribute("aria-pressed", String(filter === value));
@@ -144,7 +154,8 @@ const changedFiles = (() => {
     info.append(badge(f),stats(f));
     if (f.previous) info.append(el("span","原路径　"+f.previous));
     if (range) info.append(el("span","按报告指定的提交范围比较","rangeInfo"));
-    if (ratings.get(f.path)?.reason && !ratings.get(f.path).description) info.append(el("span","旧版评级 · "+ratings.get(f.path).reason,"whyFile"));
+    const reason = ratings.get(f.path)?.reason;
+    if (reason) info.append(el("span",reason,"whyFile"));
     if (f.skipped) info.append(el("span",skip[f.skipped]));
     const patch = patches.get(f.path);
     // Keep the selected lines and scroll position when only the rating changes.

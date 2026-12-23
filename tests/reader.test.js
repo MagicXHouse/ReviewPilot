@@ -131,6 +131,10 @@ test("new reports use a short summary and per-file notes, not hidden chapters",(
     assert.ok(prompts.create.brief.includes(field));
   }
   assert.match(prompts.create.detail,/description/);
+  for (const field of ["priority","reason","high","medium","low"]) {
+    assert.ok(prompts.create.priorities.includes(field));
+  }
+  assert.match(prompts.rate.action,/保留全部已有评级/);
   assert.match(prompts.answer.questions.format,/ranges.base/);
 });
 

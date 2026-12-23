@@ -66,6 +66,8 @@ test("published polish and its original take precedence over legacy drafts",()=>
 
 test("pre-existing browser drafts remain readable without rewriting source, evidence or ratings",()=>{
   const report = JSON.parse(fs.readFileSync(path.join(__dirname,"../skills/reviewpilot/references/minimal.json"))).report;
+  report.brief.example = report.brief.examples[0];
+  delete report.brief.examples;
   const data = {report,version:"v"};
   const original = structuredClone(data);
   const c = report.claims[0], f = report.fileReviews[0];
@@ -91,10 +93,25 @@ test("pre-existing browser drafts remain readable without rewriting source, evid
   assert.equal(context.reportEditions(data,null).polished,undefined);
 });
 
-test("new reports use a short summary and per-file notes, not hidden chapters",()=>{
+test("multiple examples retain their order and legacy edits cannot affect a second example",()=>{
+  const report = JSON.parse(fs.readFileSync(path.join(__dirname,"../skills/reviewpilot/references/minimal.json"))).report;
+  const examples = context.briefExamples(report.brief);
+  assert.equal(examples.length,2);
+  assert.equal(context.briefExamples({example:examples[0]})[0],examples[0]);
+  const data = {report,version:"v"};
+  const edits = [{pageId:"",id:"example/input",before:examples[0].input,after:"旧版示例"}];
+  const updated = context.reportEditions(data,{edits}).polished.report.brief;
+  assert.equal(updated.examples[0].input,edits[0].after);
+  assert.deepEqual(updated.examples[1],examples[1]);
+  report.brief.examples = [];
+  assert.equal(context.briefExamples(report.brief).length,0);
+  assert.equal(context.reportEditions(data,{edits}).polished,undefined);
+});
+
+test("new reports use a standalone summary and per-file notes, not hidden chapters",()=>{
   const prompts = JSON.parse(fs.readFileSync(path.join(__dirname,"../web/tasks.json"),"utf8"));
   assert.ok(!prompts.audit);
-  for (const field of ["report.lead[0]","report.overview","interfaces","impact","verification","report.brief","decisions"]) {
+  for (const field of ["report.lead[0]","report.overview","interfaces","impact","verification","report.brief","examples","decisions"]) {
     assert.ok(prompts.create.brief.includes(field));
   }
   assert.match(prompts.create.detail,/description/);
@@ -111,13 +128,16 @@ test("generation, inheritance and updates share the same explanation rules",()=>
   for (const kind of ["create","inherit","upgrade"]) {
     const rules = context.writingInstructions(prompts,kind,null);
     assert.deepEqual([...rules],[prompts[kind].action,prompts.clarity,reader,brief,detail]);
-    assert.doesNotMatch(rules.join("\n"),/800 字|40 至 100 字/);
+    assert.doesNotMatch(rules.join("\n"),/分钟|\d+ 字|一句话|每个文件一段|字段上限/);
   }
   assert.match(prompts.clarity,/统计对象.*单位.*条件/);
   assert.match(prompts.clarity,/易混术语/);
   assert.match(brief,/谁要开启或适配/);
   assert.match(brief,/谁在什么场景做了什么/);
   assert.match(detail,/新增文件.*为什么/);
+  assert.match(detail,/可分段/);
+  assert.match(prompts.create.materialPolicy,/claim\.materials/);
+  assert.match(prompts.polish.summary,/examples/);
   assert.deepEqual([...context.writingInstructions(prompts,"files",null)],
     [prompts.files.action,prompts.clarity,detail]);
 });

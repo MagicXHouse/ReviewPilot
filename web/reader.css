@@ -64,15 +64,14 @@
 .brief-heading,.legacy-brief { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:6px; font-size:13px; color:var(--blue) }
 .legacy-brief { margin:16px 0; color:var(--muted) }
 .legacy-background { font-size:14px }
-.brief-text,.brief-decision p,.brief-example p { white-space:pre-line; text-wrap:pretty }
+.summary-content p,.summary-content h4,.term-definition p,#sourceContext p { white-space:pre-line; text-wrap:pretty }
 .brief-text>.link,.brief-decision p>.link { font-size:12px; margin-left:8px; color:#536b9b }
 .brief-plan { display:grid; gap:7px }
-.brief-plan>div { display:grid; grid-template-columns:minmax(5em,7em) 1fr; gap:12px }
+.brief-plan>div { display:grid; grid-template-columns:minmax(5em,7em) minmax(0,1fr); gap:12px }
 .brief-plan b { color:#344d79; font-weight:600 }
 .brief-example,.brief-decision { margin-top:12px; border-radius:8px; padding:12px 16px }
 .brief-example { background:#f2f6ff }
 .brief-example b,.brief-decision p b { padding-right:10px; color:#3658a7; font-size:14px }
-.brief-example small { color:#667995; display:block; margin-top:6px; font-size:12px }
 .brief-decision { padding:4px 0 4px 14px; border-left:3px solid #d4a03e; border-radius:0 }
 .brief-decision h4 { font-size:15px; margin:0 0 3px; color:#764612 }
 .brief-decision p b { color:#875109 }
@@ -138,7 +137,8 @@
 #evidence { width:min(1060px,94vw) }
 #sourceContext { margin:9px 0; padding:9px 12px; background:#f4f7ff; border-radius:7px; overflow-wrap:anywhere; font-size:13px; max-height:20dvh; overflow:auto }
 #sourceContext p { margin:4px 0 0; color:#415878 }
-.source-nav { margin-top:6px; font-size:12px }
+#sourceContext .material-citation { color:#315695; font-weight:550 }
+.source-nav { position:sticky; bottom:0; background:#f4f7ff; margin-top:6px; font-size:12px }
 #origin { color:#4562a3; font:13px/1.6 var(--mono); margin:8px 0 14px; overflow-wrap:anywhere }
 #sourceText { max-height:49dvh; padding:10px 0; white-space:pre }
 #sourceText div { min-width:100%; width:max-content; padding-right:16px }
@@ -316,7 +316,6 @@
 #reportEdition button { font-size:12px; line-height:1.6; color:#536581; padding:2px 9px; border-radius:5px }
 #reportEdition [aria-pressed=true] { background:#fff; color:#2752cb; box-shadow:0 1px 4px #20396820; font-weight:600 }
 .legacy-note { padding:10px 14px; background:#f0faf6; border-left:3px solid #4eaa90; white-space:pre-wrap }
-.summary-content .brief-text { white-space:pre-line }
 
 .limitations { border-top:1px solid var(--line); margin-top:18px; padding-top:12px; font-size:14px }
 .limitations summary { color:#86572b; font-weight:600 }

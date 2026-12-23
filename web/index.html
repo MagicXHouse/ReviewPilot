@@ -180,12 +180,12 @@
     <p id="deleteError" class="error" role="alert" hidden></p>
     <div class="buttons"><button class="secondary" data-close>取消</button><button id="confirmDelete" class="primary danger">永久删除</button></div>
   </dialog>
-  <dialog id="evidence" aria-label="核对 Git 源码">
-    <h2>核对源码<button class="icon" data-close aria-label="关闭"><i data-icon="close"></i></button></h2>
+  <dialog id="evidence" aria-label="查看依据">
+    <h2>查看依据<button class="icon" data-close aria-label="关闭"><i data-icon="close"></i></button></h2>
     <div id="sourceContext"></div>
     <div id="origin"></div>
     <div id="sourceText" tabindex="0"></div>
-    <div class="source-actions"><span id="lineHint"></span>
+    <div id="sourceActions" class="source-actions"><span id="lineHint"></span>
       <div class="lookup-tools"><button class="link" id="openDiff" hidden>精读此文件</button><button class="link" id="contextSource">代码速查</button><button id="askLines" class="link">交给 Agent</button></div>
     </div>
   </dialog>

@@ -41,8 +41,7 @@ class ContractTests(unittest.TestCase):
         body["readingPath"][0]["pages"] = ["threshold"]
         protocol.validate(doc)
         body["claims"][0]["text"] = "分段\n摘要"
-        with self.assertRaisesRegex(ReviewError, "概述"):
-            protocol.validate(doc)
+        protocol.validate(doc)
         del body["readingPath"], body["brief"]  # Existing reports need no migration.
         protocol.validate(doc)
 
@@ -57,8 +56,7 @@ class ContractTests(unittest.TestCase):
             with self.subTest(field=field), self.assertRaisesRegex(ReviewError, "brief"):
                 protocol.validate(doc)
         brief["decisions"] = [decision] * 4
-        with self.assertRaisesRegex(ReviewError, "brief"):
-            protocol.validate(doc)
+        protocol.validate(doc)
         brief["decisions"] = []
         for item in [brief["plan"][0], brief["example"]]:
             old = item["claim"]
@@ -67,10 +65,61 @@ class ContractTests(unittest.TestCase):
                 protocol.validate(doc)
             item["claim"] = old
         body["claims"][-1]["text"] = "长" * 181
-        with self.assertRaisesRegex(ReviewError, "brief"):
-            protocol.validate(doc)
+        protocol.validate(doc)
         body["claims"][-1].update(kind="open", text="未确认")
         body["gaps"].append(dict(target="orders", reason="缺证据", next="核实"))
+        with self.assertRaisesRegex(ReviewError, "brief"):
+            protocol.validate(doc)
+
+    def test_summary_and_file_prose_can_explain_complex_cases_across_paragraphs(self):
+        doc = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+        body = doc["report"]
+        brief = body["brief"]
+        prose = "触发条件。\n\n" + "原因和可见结果。" * 350
+        for claim in body["claims"]:
+            claim.update(text=prose, materials=["示例方案.md · 适用范围"])
+        brief["plan"] = [dict(label="步骤"+str(i), claim=c["id"]) for i,c in enumerate(body["claims"])]
+        brief["examples"][1].update(input=prose, source="外部样例 · 第 2 节")
+        brief["decisions"][0].update(question=prose, suggestion=prose)
+        body["fileReviews"][0].update(description=prose)
+        body["overview"]["knowledge"] = [c["id"] for c in body["claims"]]
+        protocol.validate(doc)
+        for item, key in [(brief["examples"][1], "input"), (body["claims"][0], "text"),
+                          (body["fileReviews"][0], "description")]:
+            for invalid in [" \n ", "空\0字节"]:
+                item[key] = invalid
+                with self.subTest(key=key), self.assertRaises(ReviewError):
+                    protocol.validate(doc)
+            item[key] = prose
+
+    def test_examples_require_an_unambiguous_format_and_evidence_for_each_result(self):
+        doc = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+        body = doc["report"]
+        brief = body["brief"]
+        examples = brief["examples"]
+        brief["example"] = examples[0]
+        with self.assertRaisesRegex(ReviewError, "examples"):
+            protocol.validate(doc)
+        del brief["examples"]
+        protocol.validate(doc)
+        del brief["example"]
+        with self.assertRaisesRegex(ReviewError, "examples"):
+            protocol.validate(doc)
+        brief.update(plan=[], examples=[], decisions=[])
+        protocol.validate(doc)
+        brief["examples"] = examples
+        second = examples[1]
+        original = second["claim"]
+        second["claim"] = "missing"
+        with self.assertRaisesRegex(ReviewError, "brief"):
+            protocol.validate(doc)
+        second["claim"] = original
+        result = next(c for c in body["claims"] if c["id"] == original)
+        result.update(materials=["活动方案.md · 规则"], refs=[])
+        with self.assertRaisesRegex(ReviewError, "没有引用依据"):
+            protocol.validate(doc)
+        result["kind"] = "open"
+        body["gaps"].append(dict(target=original, reason="缺资料", next="查方案"))
         with self.assertRaisesRegex(ReviewError, "brief"):
             protocol.validate(doc)
 
@@ -496,12 +545,17 @@ class ReaderTests(unittest.TestCase):
     def test_polish_scope_backup_and_labels(self):
         doc = json.loads(EXAMPLE.read_text(encoding="utf-8"))
         doc["snapshot"] = self.doc["snapshot"]
+        body = doc["report"]
+        examples = body["brief"]["examples"]
+        examples[1]["source"] = "配套说明 · 第 2 节"
+        body["claims"][0]["materials"] = ["活动方案.md · 规则"]
         self.write(doc)
         version = self.read()["version"]
         original = self.output.read_bytes()
         self.assertEqual(report.listing(self.repo, self.sha)["entries"][0]["style"], "通俗直白")
         draft = report.make_draft(self.output, version, polish="summary")
-        body = doc["report"]
+        examples[1].update(input="另一场活动要求超过门槛。\n\n顾客消费正好 100 元。", label="严格门槛")
+        next(c for c in body["claims"] if c["id"] == examples[1]["claim"])["text"] = "两版的实际折扣不同。"
         body["style"] = "专业简洁"
         body["title"] = "满额折扣包含临界值"
         body["brief"]["plan"][0]["label"] = "边界判断"
@@ -511,6 +565,10 @@ class ReaderTests(unittest.TestCase):
             with self.assertRaisesRegex(ReviewError, "草稿路径"):
                 report.apply_draft(self.repo, self.sha, "main", draft, polish=scope)
         for field, key, value in [(body["fileReviews"][0], "description", "不能动文件说明"),
+                                  (body["brief"], "examples", examples[:1]),
+                                  (body["brief"], "examples", examples[::-1]),
+                                  (examples[1], "source", "替换来源"),
+                                  (body["claims"][0], "materials", ["换份资料"]),
                                   (body["claims"][0], "kind", "inference"),
                                   (body["claims"][0], "refs", ["old"])]:
             previous = field[key]

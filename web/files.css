@@ -66,7 +66,7 @@
   }
 }
 #fileInfo { display:flex; flex-wrap:wrap; align-items:center; gap:5px 12px; padding:9px 14px; color:var(--muted); font-size:12px; border-bottom:1px solid var(--line); max-height:118px; overflow:auto; overflow-wrap:anywhere }
-.whyFile { flex:1 1 220px; font-size:13px; color:#364564 }
+.whyFile { flex:1 1 220px; font-size:13px; color:#364564; white-space:pre-line }
 .rangeInfo { color:#89550c }
 @media(max-width:740px) {
   #filePane { flex:none; height:340px; padding-top:10px }

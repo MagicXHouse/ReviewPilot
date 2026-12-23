@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 import time
 
-from protocol import REPORT_STYLES, SCHEMA, require, require_file_priorities, validate
+from protocol import REPORT_STYLES, SCHEMA, brief_examples, require, require_file_priorities, validate
 from repository import (RAW_LIMIT, SECRET_PATH, ReviewError, changes, git, git_process,
                         repository, resolve)
 
@@ -280,8 +280,11 @@ def polish_structure(raw, scope):
             for item in brief["plan"]:
                 item.pop("label")
                 ids.add(item["claim"])
-            brief["example"].pop("input")
-            ids.add(brief["example"]["claim"])
+            for item in brief_examples(brief):
+                item.pop("input")
+                if "label" in item:
+                    item["label"] = ""
+                ids.add(item["claim"])
             for item in brief["decisions"]:
                 item.pop("question")
                 item.pop("suggestion")

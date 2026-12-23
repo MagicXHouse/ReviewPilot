@@ -4,8 +4,13 @@ import re
 from repository import ReviewError
 
 
+def prose():
+    # The document size is bounded by report.read_bytes. Body text may span paragraphs.
+    return dict(type="string", minLength=1)
+
+
 def text(limit=2000):
-    return dict(type="string", minLength=1, maxLength=limit)
+    return dict(prose(), maxLength=limit)
 
 
 def one(*values):
@@ -29,7 +34,7 @@ ID = dict(type="string", pattern=r"^[A-Za-z0-9_-]{1,64}$")
 SHA = dict(type="string", pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 SIDE = one("base", "head")
 CLAIM = obj(id=ID, kind=one("fact", "derivation", "inference", "open"),
-            text=text(), refs=many(ID, 0, 32))
+            text=prose(), refs=many(ID, 0, 32), **{"materials?": many(text(700))})
 SOURCE = obj(id=ID, side=SIDE, path=text(700),
              lines=many(dict(type="integer", minimum=1), 2, 2),
              **{"kind?": one("source", "test", "doc", "config"), "blob?": SHA,
@@ -53,9 +58,9 @@ BLOCKS = {
 SHAPES = [obj(id=ID, type=one(name), **fields,
               **({} if "title" in fields else {"title?": text(160)}))
           for name, fields in BLOCKS.items()]
-BACKGROUND = obj(scenario=text(260), **{"scope?": text(160)})
-TERM = obj(term=text(48), definition=text(220),
-           **{"example?": text(180), "aliases?": many(text(48), 1, 5)})
+BACKGROUND = obj(scenario=prose(), **{"scope?": text(160)})
+TERM = obj(term=text(48), definition=prose(),
+           **{"example?": prose(), "aliases?": many(text(48), 1, 5)})
 DESIGN = obj(problem=text(200), decision=ID, counterexample=ID, tradeoff=ID, **{"check?": ID})
 CONTEXT = obj(role=text(120), audience=text(120), **{"skipTo?": ID})
 PRIMER = obj(title=text(90), steps=many(obj(label=text(40), action=text(110)), 2, 5),
@@ -69,26 +74,32 @@ PAGE = obj(id=ID, title=text(100), question=text(350),
            kind=one("overview", "architecture", "guide", "risk", "detail"),
            blocks=many(dict(anyOf=SHAPES), 1, 8), **{"handoff?": text(160), "design?": DESIGN,
                                                     "context?": CONTEXT, "primer?": PRIMER})
-FILE_REVIEW = obj(path=text(700), **{"description?": text(360),
-                  "priority?": one("high", "medium", "low"), "reason?": text(300)})
-OVERVIEW = obj(background=ID, knowledge=many(ID, 0, 4), interfaces=ID, impact=ID, verification=ID)
+FILE_REVIEW = obj(path=text(700), **{"description?": prose(),
+                  "priority?": one("high", "medium", "low"), "reason?": prose()})
+OVERVIEW = obj(background=ID, knowledge=many(ID, 0), interfaces=ID, impact=ID, verification=ID)
 READING_STEP = obj(pages=many(ID, 1, 80), bridge=text(160))
+EXAMPLE = obj(input=prose(), claim=ID, **{"label?": text(160), "source?": text(700)})
 BRIEF = obj(
-    plan=many(obj(label=text(24), claim=ID), 1, 3),
-    example=obj(input=text(160), claim=ID, **{"source?": text(100)}),
-    decisions=many(obj(question=text(90), claim=ID, suggestion=text(160),
-                       **{"page?": ID}), 0, 3))
+    plan=many(obj(label=text(160), claim=ID), 0),
+    decisions=many(obj(question=prose(), claim=ID, suggestion=prose(), **{"page?": ID}), 0),
+    **{"examples?": many(EXAMPLE, 0), "example?": EXAMPLE})
+# Keep the old single example readable without changing published report bytes or draft structure.
+BRIEF["oneOf"] = [{"required": ["examples"]}, {"required": ["example"]}]
 REPORT_STYLES = ("通俗直白", "专业简洁", "严谨学术")
 REPORT = obj(type=one("report"), title=text(160), lead=many(ID, 1, 10),
              claims=many(CLAIM, 1, 640), pages=many(PAGE, 0, 80),
              **{"style?": one(*REPORT_STYLES), "background?": BACKGROUND, "glossary?": many(TERM, 1, 80), "revision?": REVISION},
              **{"fileReviews?": many(FILE_REVIEW, 0, 5000), "readingPath?": many(READING_STEP, 1, 6),
                 "brief?": BRIEF, "overview?": OVERVIEW},
-             gaps=many(obj(target=ID, reason=text(), next=text()), 0))
+             gaps=many(obj(target=ID, reason=prose(), next=prose()), 0))
 SCHEMA = obj(schemaVersion=one("1.0"),
              snapshot=obj(head=SHA, base=nullable(SHA),
                           **{"id?": text(), "repoId?": text(), "compareMode?": one("commit", "range")}),
              sources=many(SOURCE, 1, 800), report=REPORT, **{"changes?": many({"type":"object"}, 0, 5000)})
+
+
+def brief_examples(brief):
+    return brief["examples"] if "examples" in brief else [brief["example"]]
 
 
 def require(ok, message):
@@ -115,6 +126,10 @@ def shape(value, spec, path="$"):
     if kind == "object" and "properties" in spec:
         for key in spec["required"]:
             require(key in value, f"{path} 缺少 {key}。")
+        if "oneOf" in spec:
+            keys = [option["required"][0] for option in spec["oneOf"]]
+            require(sum(key in value for key in keys) == 1,
+                    f"{path} 需要且只能使用 {' 或 '.join(keys)} 之一。")
         for key, item in value.items():
             require(key in spec["properties"], f"{path} 不支持字段 {key[:80]}。")
             shape(item, spec["properties"][key], f"{path}.{key}")
@@ -124,7 +139,8 @@ def shape(value, spec, path="$"):
         for index, element in enumerate(value):
             shape(element, spec["items"], f"{path}[{index}]")
     elif kind == "string":
-        require(value.strip() and "\0" not in value and len(value) <= spec.get("maxLength", 2000),
+        require(value.strip() and "\0" not in value and
+                ("maxLength" not in spec or len(value) <= spec["maxLength"]),
                 f"{path} 为空或超出长度限制。")
         if "pattern" in spec:
             require(re.fullmatch(spec["pattern"], value), f"{path} 格式不正确。")
@@ -173,9 +189,7 @@ def validate(data):
         require(route == list(pages), "readingPath 要按精读顺序覆盖全部章节，每章恰好出现一次。")
     if "readingPath" in report or "brief" in report:
         intro = claims.get(report["lead"][0])
-        require(intro and intro["kind"] != "open" and len(intro["text"]) <= 260
-                and not any(c in intro["text"] for c in "\r\n"),
-                "lead 首项应引用一段有依据的提交概述，最多 260 字。")
+        require(intro and intro["kind"] != "open", "lead 首项应引用有依据的提交概述。")
     targets = {"root", *pages, *claims, *indexed(blocks, "blocks")}
     require(len(targets) == 1 + len(pages) + len(claims) + len(blocks),
             "章节、结论、内容块不可共用 ID 或使用 root。")
@@ -205,14 +219,12 @@ def validate(data):
         for ref in [overview["background"], *overview["knowledge"], overview["interfaces"],
                     overview["impact"], overview["verification"]]:
             claim(ref, "overview")
-            require(len(claims[ref]["text"]) <= 260, "overview 每项最多 260 字。")
     if "brief" in report:
         brief = report["brief"]
-        for item in [*brief["plan"], brief["example"], *brief["decisions"]]:
+        for item in [*brief["plan"], *brief_examples(brief), *brief["decisions"]]:
             ref = item["claim"]
             claim(ref, "brief")
-            require(claims[ref]["kind"] != "open" and len(claims[ref]["text"]) <= 180,
-                    f"brief 引用的 {ref} 需有依据并且不超过 180 字，细节留在精读。")
+            require(claims[ref]["kind"] != "open", f"brief 引用的 {ref} 需有依据。")
             require("page" not in item or item["page"] in pages, "brief 的查证入口应指向现有章节。")
     if "background" in report:
         require(claims[report["lead"][0]]["kind"] != "open", "背景后应给出有依据的概述。")

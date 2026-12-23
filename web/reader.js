@@ -40,6 +40,10 @@ function writingInstructions(prompts, kind, questions) {
   return rules;
 }
 
+function briefExamples(brief) {
+  return brief.examples ?? [brief.example];
+}
+
 // Read old browser-only drafts without migrating them, modifying the source or importing stale text.
 function reportEditions(data, saved) {
   if (data.original) return {original:data.original,polished:data};
@@ -60,7 +64,7 @@ function reportEditions(data, saved) {
   for (const claim of copy.claims) apply(claim,"text","claim/"+claim.id+"/text");
   if (copy.brief) {
     for (const entry of copy.brief.plan) apply(entry,"label","plan/"+entry.claim+"/label");
-    apply(copy.brief.example,"input","example/input");
+    apply(briefExamples(copy.brief)[0],"input","example/input");
     for (const item of copy.brief.decisions) {
       for (const key of ["question","suggestion"]) apply(item,key,"decision/"+item.claim+"/"+key);
     }
@@ -363,7 +367,7 @@ const reader = (() => {
       ["回到这里阅读", "先看改了什么、方案怎么做、哪些取舍需要你判断。切到精读，直接查看文件说明和代码。"]
     ]) steps.append(all(el("li"), [el("b",title),el("p",detail)]));
     box.append(el("h2","生成这次提交的 AI 摘要"),
-      el("p","用 Codex、Claude Code 或其他能读写本地文件的 Agent 生成一份报告，包括十分钟内读懂的摘要和每个变更文件的修改说明。无需 DeepSeek 密钥。"),
+      el("p","用 Codex、Claude Code 或其他能读写本地文件的 Agent 生成报告。先看摘要理解改动的目的和方案，再按需查看每个文件的修改说明。无需 DeepSeek 密钥。"),
       steps, button("生成报告任务", () => task("create"), "primary"),
       el("small","每次生成都会保留已有报告，新报告按 Agent、风格和时间标记。"));
     const history = el("div",undefined,"history-panel");
@@ -622,33 +626,40 @@ const reader = (() => {
     if (snap.compareMode === "range") section.append(el("p",
       "报告比较范围　" + snap.base.slice(0,10) + " → " + snap.head.slice(0,10) + "","range-note"));
   }
-  function briefText(id) {
+  function briefText(id, source) {
     const c = claims.get(id);
     const text = el("p",undefined,"brief-text");
     text.dataset.claim = id;
     text.hidden = !c.text;
     if (c.kind!=="fact") text.append(claimBadge(c.kind));
     text.append(c.text);
-    if (c.refs.length) text.append(button("依据",()=>showSource(c.refs[0],{focus:c.text,refs:c.refs})));
+    const materials = c.materials || [];
+    if (c.refs.length || materials.length) {
+      text.append(button("依据",()=>showSource(c.refs[0],{
+        focus:c.text,refs:c.refs,materials:source ? [...new Set([...materials,source])] : materials
+      })));
+    }
     return text;
   }
   function renderBrief(section, brief) {
-    section.append(el("h3","设计思路"));
+    const examples = briefExamples(brief);
+    if (!brief.plan.length && !examples.length) return;
+    section.append(el("h3",brief.plan.length ? "设计思路" : "使用场景"));
     const plan = el("div",undefined,"brief-plan");
     for (const item of brief.plan) {
       const description = briefText(item.claim);
       if (!description.hidden) plan.append(all(el("div"),[el("b",item.label),description]));
     }
-    const example = brief.example;
-    const story = el("div",undefined,"brief-example");
-    const input = el("p",example.input);
-    input.hidden = !example.input;
-    input.prepend(el("b",example.source ? "配套场景" : "举个例子"));
-    const result = briefText(example.claim);
-    story.hidden = input.hidden && result.hidden;
-    story.append(input,result);
-    if (example.source) story.append(el("small",example.source));
-    section.append(plan,story);
+    if (plan.childElementCount) section.append(plan);
+    for (const [index,example] of examples.entries()) {
+      const story = el("div",undefined,"brief-example");
+      story.dataset.claim = example.claim;
+      const label = example.label || (examples.length>1 ? "场景 "+(index+1) : "举个例子");
+      const input = el("p",example.input);
+      input.prepend(el("b",label));
+      story.append(input,briefText(example.claim,example.source));
+      section.append(story);
+    }
   }
   function renderDecisions(section,brief) {
     if (!brief.decisions.length) return;
@@ -716,7 +727,7 @@ const reader = (() => {
       const c = claims.get(change.claim);
       const item = el("p");
       item.append(claimBadge(c.kind),c.text,
-        button("依据",()=>showSource(c.refs[0],{page,focus:c.text,refs:c.refs})));
+        button("依据",()=>showSource(c.refs[0],{page,focus:c.text,refs:c.refs,materials:c.materials})));
       box.append(item);
     }
     box.append(oldLink(rev),button("查看两版差异",()=>{
@@ -739,18 +750,25 @@ const reader = (() => {
       !(range.startContainer.nodeType===Node.TEXT_NODE && row.contains(range.startContainer) &&
         range.startOffset===range.startContainer.length));
   }
-  function showSource(id, {page=null,focus="",refs=[]} = {}) {
+  function showSource(id, {page=null,focus="",refs=[],materials=[]} = {}) {
     const context = $("sourceContext");
     const question = page ? page.title+" · "+page.question : displayed.report.title;
     context.replaceChildren(el("b",question));
+    for (const material of materials) context.append(el("p","辅助资料 · "+material,"material-citation"));
     if (focus) context.append(el("p",focus));
+    context.scrollTop = 0;
+    $("origin").hidden = $("sourceText").hidden = $("sourceActions").hidden = !id;
+    if (!id) {
+      if (!$("evidence").open) $("evidence").showModal();
+      return;
+    }
     if (refs.length>1) {
       const at = refs.indexOf(id);
       const controls = el("div",undefined,"source-nav");
       for (const delta of [-1,1]) {
         const next = refs[at+delta];
         const b = button(delta<0 ? "← 上一处" : "下一处 →",()=>{
-          showSource(next,{page,focus,refs});
+          showSource(next,{page,focus,refs,materials});
           const buttons = context.querySelectorAll("button");
           const same = buttons[delta<0 ? 0 : 1];
           (same.disabled ? context.querySelector("button:enabled") : same).focus();

@@ -5,35 +5,36 @@
 ## 证据
 
 - snapshot 填小写完整 SHA。commit 模式 base 是第一父提交，初始提交填 null。range 模式 base 必须是 head 的祖先。
-- sources 只引用两个快照里的 Git 文件。path 为仓库相对路径，使用正斜杠。side 取 base 或 head，lines 为起止行号，含首尾，最长 150 行。kind 为 source、test、doc 或 config。外部资料的出处写在正文，不能当 Git 引用。
+- sources 只引用两个快照里的 Git 文件。path 为仓库相对路径，使用正斜杠。side 取 base 或 head，lines 为起止行号，含首尾，最长 150 行。kind 为 source、test、doc 或 config。外部资料不能当 Git 引用。
 - report.claims 中每条结论有 id、kind、text、refs。fact 为直接事实，derivation 为输入推演，inference 为推断。三者都需引用 sources 的 ID。对比新旧时引用两边。open 表示证据缺口，可以没有引用，此时要在 gaps 里提供同一 target 的补证方法。
+- 辅助资料的出处放在相关结论的可选 `materials` 字符串数组中，例如 `["促销方案.md · 满额条件"]`。页面在「依据」里显示，正文用自然的名称。这里只记录来源，不填本机路径，不代替 refs。
 
 ## 摘要字段
 
 | report 下的字段 | 写法 |
 | --- | --- |
-| type、title | type 固定 report，title 用一句话概括主要变化 |
+| type、title | type 固定 report，title 概括主要变化 |
 | style | 摘要表达风格，取通俗直白、专业简洁、严谨学术之一。旧报告可省略。仅润色文件说明时保持不变 |
-| lead | 结论 ID 数组。第一条是单段修改目的，有依据，最多 260 字 |
+| lead | 结论 ID 数组。第一项引用有依据的修改目的，支持分段 |
 | overview.background | 业务背景的结论 ID |
-| overview.knowledge | 0 至 4 个前置概念的结论 ID |
+| overview.knowledge | 必要概念的结论 ID 数组 |
 | overview.interfaces | 公共接口或兼容性变化的结论 ID |
 | overview.impact | 影响范围的结论 ID |
 | overview.verification | 验证程度或限制的结论 ID |
-| brief.plan | 1 至 3 项，每项填 label（最多 24 字）和 claim（结论 ID） |
-| brief.example | input 写一个具体输入，最多 160 字。claim 为对照结果的结论 ID。可选 source 写外部工程或资料出处，最多 100 字 |
-| brief.decisions | 0 至 3 项。每项 question 最多 90 字，claim 指向影响，suggestion 最多 160 字 |
+| brief.plan | 方案数组。每项填 label（小标题）和 claim（结论 ID） |
+| brief.examples | 场景数组。每项含 input（人物、操作和条件）和 claim（对照结果的结论 ID）。可选 label 区分场景，source 在「依据」中列出外部出处 |
+| brief.decisions | 需要人把关的取舍数组。每项含 question、claim（指向影响）和 suggestion |
 | gaps | 数组。每项填 target、reason、next。target 为 root 或结论 ID，概括缺失证据与补证步骤 |
 | pages | 新报告固定填空数组 |
 | fileReviews | 与本次 Git 变更文件一一对应，详见下文 |
 
-overview 每个结论最多 260 字。brief 引用的结论最多 180 字，必须有依据。可选 glossary 为词条数组，每个词条包含 term、definition，可加 example 和 aliases。术语会在摘要里标注。
+正文可在 JSON 字符串中用 `\n\n` 分段。按实际需要组织方案、场景和取舍。plan、examples、decisions 中没有适用内容的数组填 `[]`，避免虚构做法或例子。brief 中每项的结论必须有依据。旧版单个 `brief.example` 对象仍可使用，不能与 `brief.examples` 同时出现。仅润色时沿用原结构，保留每个场景和出处。可选 glossary 为词条数组，每个词条包含 term、definition，可加 example 和 aliases。术语会在摘要里标注。
 
 ## 文件修改说明
 
-新报告每项填写 path、description、priority、reason。修改说明最多 360 字，单独读也能明白它在方案中的作用。路径必须唯一，重命名取新路径，删除取旧路径。使用 Git 的完整清单，包括未预览或被截断的文件。只按可核实的证据描述。
+新报告每项填写 path、description、priority、reason。修改说明可分段，单独读也能明白它在方案中的作用。路径必须唯一，重命名取新路径，删除取旧路径。使用 Git 的完整清单，包括未预览或被截断的文件。只按可核实的证据描述。
 
-阅读优先级 priority 取 high（建议先看）、medium（按需看）、low（通常可略过）。reason 最多 300 字，用一个条件和后果解释为何值得看或可以略过。旧报告允许两个字段都缺失，阅读器会显示「未评估」。生成、升级、补评时使用 `--require-priorities` 核对完整 Git 文件清单，继承发布会自动核对。
+阅读优先级 priority 取 high（建议先看）、medium（按需看）、low（通常可略过）。reason 用具体的条件和后果解释为何值得看或可以略过。旧报告允许两个字段都缺失，阅读器会显示「未评估」。生成、升级、补评时使用 `--require-priorities` 核对完整 Git 文件清单，继承发布会自动核对。
 
 ## 继承与旧报告
 

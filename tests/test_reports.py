@@ -249,17 +249,31 @@ class ReaderTests(unittest.TestCase):
             report.apply_draft(self.repo, self.sha, "main", draft)
         self.assertEqual(self.read()["version"], rated["version"])
 
-    def test_personal_file_notes_leave_the_public_report_untouched(self):
+    def test_repeated_polish_preserves_the_original_until_a_content_update(self):
         doc = json.loads(EXAMPLE.read_text(encoding="utf-8"))
         doc["snapshot"] = self.doc["snapshot"]
         self.write(doc)
-        version = self.read()["version"]
-        draft = report.make_draft(self.output,version,personal="c"*32)
-        doc["report"]["fileReviews"][0]["description"] = "更简短。"
+        first = self.read()
+        self.assertNotIn("original", first)
+        doc["report"]["title"] = "门槛金额也享受优惠"
+        draft = report.make_draft(self.output, first["version"], polish="summary")
         draft.write_text(json.dumps(doc))
-        result = report.apply_draft(self.repo,self.sha,"main",draft,personal="c"*32)
-        self.assertEqual(json.loads(result.read_bytes()),doc)
-        self.assertEqual(self.read()["version"],version)
+        report.apply_draft(self.repo, self.sha, "main", draft, polish="summary")
+        second = self.read()
+        self.assertEqual(second["original"], dict(version=first["version"], report=first["report"]))
+        draft = report.make_draft(self.output, second["version"], polish="files")
+        doc["report"]["fileReviews"][0]["description"] = "满额即可享受折扣。"
+        draft.write_text(json.dumps(doc))
+        report.apply_draft(self.repo, self.sha, "main", draft, polish="files")
+        third = self.read()
+        self.assertEqual(third["original"], second["original"])
+        self.assertEqual(third["report"], doc["report"])
+        self.assertEqual(len(report.listing(self.repo, self.sha)["entries"]), 1)
+        draft = report.make_draft(self.output, third["version"])
+        doc["report"]["title"] = "新的报告内容"
+        draft.write_text(json.dumps(doc))
+        report.apply_draft(self.repo, self.sha, "main", draft)
+        self.assertNotIn("original", self.read())
 
     def test_end_to_end(self):
         self.write(self.doc)
@@ -327,27 +341,22 @@ class ReaderTests(unittest.TestCase):
         self.write(self.doc)
         self.assertNotIn("resolved", self.read())
 
-    def test_personal_draft_is_bound_to_ticket_and_cannot_replace_original(self):
+    def test_polish_never_exposes_an_unrelated_or_damaged_backup(self):
+        self.doc["status"] = "legacy"
         self.write(self.doc)
-        version = self.read()["version"]
-        ticket = "c" * 32
-        query = dict(path=str(self.repo), sha=self.sha, name="main", ticket=ticket, version=version)
-        self.assertEqual(app.handle("/api/guide/personal", query, ""), {})
-        with self.assertRaises(ReviewError):
-            app.handle("/api/guide/personal", dict(query, ticket="../wrong"), "")
-        draft = report.make_draft(self.output, version, personal=ticket)
-        self.doc["report"]["pages"][0]["question"] = "100 元打折吗？"
-        draft.write_text(json.dumps(self.doc), encoding="utf-8")
-        for wrong in [None, "d" * 32]:
-            with self.assertRaises(ReviewError):
-                report.apply_draft(self.repo, self.sha, "main", draft, personal=wrong)
-        report.apply_draft(self.repo, self.sha, "main", draft, personal=ticket)
-        self.assertEqual(self.read()["version"], version)
-        self.assertEqual(app.handle("/api/guide/personal", query, "")["report"], self.doc["report"])
-        self.assertEqual(len(report.listing(self.repo, self.sha)["entries"]), 1)
-        self.write(self.doc)
-        with self.assertRaises(ReviewError):
-            app.handle("/api/guide/personal", query, "")
+        initial = self.read()
+        draft = report.make_draft(self.output, initial["version"], polish="summary")
+        self.doc["report"]["title"] = "改写后的标题"
+        draft.write_text(json.dumps(self.doc))
+        backup = report.apply_draft(self.repo, self.sha, "main", draft, polish="summary")
+        published = self.read()
+        self.assertEqual(published["original"]["version"], initial["version"])
+        backup.write_text("corrupt")
+        self.assertNotIn("original", self.read())
+        marker = backup.parent / f"main.{published['version']}.polished"
+        marker.write_text("../other " + initial["version"])
+        self.assertNotIn("original", self.read())
+        self.assertEqual(self.read()["report"], self.doc["report"])
 
     def test_bad_draft_keeps_original_and_can_be_fixed(self):
         self.write(self.doc)

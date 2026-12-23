@@ -179,7 +179,12 @@ def read_bytes(target):
 def load_report(path, head, name):
     root = repository(str(path))
     target = location(root, head, name)
-    data = verify_report(root, head, read_bytes(target))
+    raw = read_bytes(target)
+    data = verify_report(root, head, raw)
+    origin = polish_origin(target, raw)
+    if origin:
+        _, source, original = origin
+        data["original"] = dict(version=source, report=original)
     # Only a validated, published version can acknowledge a question batch.
     receipt = target.parent / ".history" / f"{name}.{data['version']}.resolved"
     if receipt.resolve() == receipt and receipt.is_file():
@@ -188,27 +193,33 @@ def load_report(path, head, name):
     return data
 
 
-def personal_path(target, version, ticket):
-    require(re.fullmatch(r"[a-f0-9]{64}", version) and re.fullmatch(r"[a-f0-9]{32}", ticket),
-            "个人改写任务标识无效。")
-    result = target.parent / ".history" / f"{target.stem}.{version}.{ticket}.personal"
-    require(result.resolve() == result, "个人改写结果不能使用链接。")
-    return result
+def polish_origin(target, raw):
+    """Only expose a verified pre-polish backup for this exact published version."""
+    history = target.parent / ".history"
+    marker = history / f"{target.stem}.{hashlib.sha256(raw).hexdigest()}.polished"
+    if not marker.is_file() or marker.resolve() != marker:
+        return None
+    try:
+        match = re.fullmatch(rb"([0-9a-f]{16}) ([0-9a-f]{64})", read_bytes(marker))
+        if not match:
+            return None
+        tag, digest = (value.decode("ascii") for value in match.groups())
+        backup = history / f"{target.stem}.{tag}.json"
+        if backup.resolve() != backup:
+            return None
+        original = read_bytes(backup)
+        if hashlib.sha256(original).hexdigest() != digest or original == raw:
+            return None
+        # Both versions must share the same claims, evidence, priorities and Git snapshot.
+        document = decode_report(original)
+        if polish_structure(original, "all") == polish_structure(raw, "all"):
+            return tag, digest, document["report"]
+    except (ReviewError, ValueError, RecursionError, OSError):
+        pass  # A missing or corrupt backup must not prevent reading the current version.
+    return None
 
 
-def personal_result(path, head, name, version, ticket):
-    target = location(repository(path), head, name)
-    result = personal_path(target, version, ticket)
-    if not result.is_file():
-        return {}
-    require(hashlib.sha256(read_bytes(target)).hexdigest() == version, "原报告已更新，请重新生成改写任务。")
-    # The reader imports only supported text fields in still-unread chapters.
-    data = json.loads(read_bytes(result))
-    validate(data)
-    return {"report": data["report"]}
-
-
-def verify_report(root, head, raw, *, require_priorities=False):
+def decode_report(raw):
     try:
         data = json.loads(raw.decode("utf-8-sig"))
         json.dumps(data, ensure_ascii=False, allow_nan=False).encode()
@@ -219,6 +230,11 @@ def verify_report(root, head, raw, *, require_priorities=False):
     if isinstance(data, dict):
         data.pop("status", None)  # legacy renderer metadata, never trust it
     validate(data)
+    return data
+
+
+def verify_report(root, head, raw, *, require_priorities=False):
+    data = decode_report(raw)
     snap = data["snapshot"]
     require(snap["head"] == head == resolve(root, head), "报告 head 与当前提交不一致。")
     parents = git(root, "show", "-s", "--format=%P", "--no-show-signature", head, "--").split()
@@ -280,31 +296,29 @@ def polish_structure(raw, scope):
     return document
 
 
-def draft_purpose(personal, polish):
-    if polish is not None:
-        require(personal is None and polish in ("summary", "files", "all"), "请指定有效的润色范围。")
-        return f"polish-{polish}."
-    return "" if personal is None else f"personal-{personal}."
+def draft_purpose(polish):
+    if polish is None:
+        return ""
+    require(polish in ("summary", "files", "all"), "请指定有效的润色范围。")
+    return f"polish-{polish}."
 
 
-def make_draft(target, expected, *, personal=None, polish=None):
+def make_draft(target, expected, *, polish=None):
     raw = read_bytes(target)
     require(hashlib.sha256(raw).hexdigest() == expected, "当前报告已变化，请重新复制修改任务。")
     # Drafts are not .json files and never enter the reader's live report list.
     prefix = f".{target.stem}.{expected}."
-    if personal is not None:
-        personal_path(target, expected, personal)
-    prefix += draft_purpose(personal, polish)
+    prefix += draft_purpose(polish)
     with tempfile.NamedTemporaryFile(dir=target.parent, prefix=prefix,
                                      suffix=".draft", delete=False) as draft:
         draft.write(raw)
     return Path(draft.name)
 
 
-def apply_draft(root, head, name, draft, *, resolved=None, personal=None, polish=None, require_priorities=False):
+def apply_draft(root, head, name, draft, *, resolved=None, polish=None, require_priorities=False):
     target = location(root, head, name)
     draft = Path(draft).absolute()
-    purpose = re.escape(draft_purpose(personal, polish))
+    purpose = re.escape(draft_purpose(polish))
     match = re.fullmatch(rf"\.{re.escape(name)}\.([0-9a-f]{{64}})\.{purpose}[\w-]+\.draft", draft.name)
     require(match and draft.parent == target.parent and draft.resolve() == draft and draft.is_file(),
             "请使用当前报告的 --draft 命令返回的草稿路径。")
@@ -340,14 +354,6 @@ def apply_draft(root, head, name, draft, *, resolved=None, personal=None, polish
             "草稿遗漏了已有的文件评级。")
     history = target.parent / ".history"
     require(history.resolve() == history, "备份目录不能是链接。")
-    if personal is not None:
-        result = personal_path(target, expected, personal)
-        def stable_files(doc):
-            return [{k: v for k, v in f.items() if k != "description"}
-                    for f in doc["report"].get("fileReviews", [])]
-
-        require(old["sources"] == data["sources"] and stable_files(old) == stable_files(data),
-                "个人改写不能改动源码引用或文件评级。")
     history.mkdir(exist_ok=True)
     # Serialize competing upgrades. Publish only the exact bytes we verified.
     lock = history / (name + ".lock")
@@ -356,26 +362,28 @@ def apply_draft(root, head, name, draft, *, resolved=None, personal=None, polish
     except FileExistsError:
         raise ReviewError("该报告正在更新，请稍后重试。") from None
     try:
-        if personal is None:
-            backup = history / f"{name}.{secrets.token_hex(8)}.json"
-            with backup.open("xb") as fp:
-                fp.write(original)
+        tag = secrets.token_hex(8)
+        backup = history / f"{name}.{tag}.json"
+        with backup.open("xb") as fp:
+            fp.write(original)
         pending = tempfile.NamedTemporaryFile(dir=target.parent, delete=False)
         temp = Path(pending.name)
         try:
             with pending:
                 pending.write(raw)
             require(read_bytes(target) == original, "报告已被修改，未覆盖。")
-            if personal is not None:
-                # Private result for the requesting browser. Never replace the source report.
-                require(not result.exists(), "个人改写任务已完成，请重新复制任务。")
-                temp.replace(result)
-            else:
-                if resolved is not None:
-                    path = history / f"{name}.{data['version']}.resolved"
-                    require(path.resolve() == path, "疑问回执不能使用链接。")
-                    path.write_text(json.dumps(receipt), encoding="utf-8")
-                temp.replace(target)
+            if polish and raw != original:
+                # A second polish should still compare against the first original.
+                prior = polish_origin(target, original)
+                source_tag, source_version = prior[:2] if prior else (tag, expected)
+                marker = history / f"{name}.{data['version']}.polished"
+                require(marker.resolve() == marker, "润色记录不能使用链接。")
+                marker.write_text(f"{source_tag} {source_version}", encoding="ascii")
+            if resolved is not None:
+                path = history / f"{name}.{data['version']}.resolved"
+                require(path.resolve() == path, "疑问回执不能使用链接。")
+                path.write_text(json.dumps(receipt), encoding="utf-8")
+            temp.replace(target)
         finally:
             temp.unlink(missing_ok=True)
     finally:
@@ -384,7 +392,7 @@ def apply_draft(root, head, name, draft, *, resolved=None, personal=None, polish
     with suppress(OSError, ReviewError):
         if read_bytes(draft) == raw:
             draft.unlink()
-    return result if personal is not None else backup
+    return backup
 
 
 def main():
@@ -400,7 +408,6 @@ def main():
     mode.add_argument("--apply", metavar="DRAFT", help="校验草稿，备份并更新当前报告")
     result = parser.add_mutually_exclusive_group()
     result.add_argument("--resolved", metavar="BATCH:NUMBERS", help="仅清理本次成功改写的疑问")
-    result.add_argument("--personal", metavar="TICKET", help="生成个人阅读版，保留原报告")
     result.add_argument("--polish", choices=("summary", "files", "all"), help="仅润色摘要、文件说明或两者")
     parser.add_argument("--require-priorities", action="store_true", help="校验每个变更文件都有阅读优先级和理由")
     parser.add_argument("--schema", action="store_true", help="输出完整 JSON Schema")
@@ -418,8 +425,6 @@ def main():
         parser.error("--polish 只能配合 --draft 或 --apply 使用")
     if args.resolved is not None and args.apply is None:
         parser.error("--resolved 只能配合 --apply 使用")
-    if args.personal is not None and args.draft is None and args.apply is None:
-        parser.error("--personal 只能配合 --draft 或 --apply 使用")
     if args.new is not None and (args.draft is not None or args.apply is not None):
         parser.error("修改报告请指定 --name，不能使用 --new")
     try:
@@ -430,15 +435,12 @@ def main():
             return
         target = location(root, head, args.name)
         if args.draft is not None:
-            print(make_draft(target, args.draft, personal=args.personal, polish=args.polish))
+            print(make_draft(target, args.draft, polish=args.polish))
             return
         if args.apply is not None:
             result = apply_draft(root, head, args.name, args.apply, resolved=args.resolved,
-                                 personal=args.personal, polish=args.polish, require_priorities=args.require_priorities)
-            if args.personal is not None:
-                print(f"个人改写已就绪 {result}，原报告未改动。")
-            else:
-                print(f"已更新 {target}，旧版备份在 {result}")
+                                 polish=args.polish, require_priorities=args.require_priorities)
+            print(f"已更新 {target}，旧版备份在 {result}")
             return
         if args.prepare:
             target.parent.mkdir(parents=True, exist_ok=True)

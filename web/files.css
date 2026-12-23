@@ -86,7 +86,7 @@
 #noteBar [aria-pressed=true] { color:#187052 }
 #description { color:#283f5b; font-size:14px; line-height:1.7; white-space:pre-line; overflow-wrap:anywhere }
 #description>span { color:var(--muted) }
-#description .personal-note { margin-block:6px }
+#description .legacy-note { margin-block:6px }
 #diffTools { height:22px }
 #review:has(#diff:not([hidden])) .scope-text { min-height:22px }
 #describeFiles { font-size:12px }

@@ -9,7 +9,6 @@ const path = require("node:path");
 const events = {addEventListener(){}};
 const context = {$:()=>({}),setTimeout(){},document:events,window:events,structuredClone};
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../web/questions.js"),"utf8"),context);
-vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../web/personal.js"),"utf8"),context);
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../web/preferences.js"),"utf8"),context);
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../web/reader.js"),"utf8"),context);
 const {chapterStatus,indexTerms} = context;
@@ -56,72 +55,40 @@ test("a publication clears only matching, still-understood questions from the ex
   assert.deepEqual(context.remainingQuestions(kept,receipt),kept);
 });
 
-test("editing leaves the source intact, including shared claims and stale paragraphs",()=>{
-  const report = JSON.parse(fs.readFileSync(path.join(__dirname,"legacy.json"))).report;
-  const p = report.pages[0];
-  const original = structuredClone(report);
-  const edits = [{pageId:p.id,id:"question",before:p.question,after:"更短"},
-    {pageId:p.id,id:"claim/boundary/text",before:report.claims[0].text,after:""},
-    {pageId:p.id,id:"role",before:"旧文",after:"不可覆盖"},
-    {pageId:"",id:"note",before:"",after:"补充"}];
-  const sheet = context.readingSheet(report,p.id,edits);
-  assert.equal(sheet.page.question,"更短");
-  assert.equal(sheet.claims.get("boundary").text,"");
-  assert.equal(sheet.conflicts.length,1);
-  assert.equal(sheet.page.context.role,p.context.role);
-  const intro = context.readingSheet(report,"",edits);
-  assert.equal(intro.page.note,"补充");
-  assert.equal(intro.claims.get("boundary").text,report.claims[0].text);
-  assert.deepEqual(report,original);
+test("published polish and its original take precedence over legacy drafts",()=>{
+  const original = {version:"v1",report:{title:"原文"}};
+  const data = {version:"v2",report:{title:"新版"},original};
+  const versions = context.reportEditions(data,{edits:[{pageId:"",id:"title",before:"新版",after:"旧稿"}]});
+  assert.equal(versions.original,original);
+  assert.equal(versions.polished,data);
+  assert.equal(versions.polished.report.title,"新版");
 });
 
-test("selected text edits a unique matching field and never guesses between repeated words",()=>{
-  const report = {claims:[{id:"reason",text:"这条规则何时生效？"}],
-    pages:[{id:"one",title:"规则",question:"谁能领取？",blocks:[{id:"b",type:"explain",items:["reason"]}]}]};
-  const {fields} = context.readingSheet(report,"one");
-  assert.equal(context.selectedField(fields,{quote:"领取"}),"question");
-  assert.equal(context.selectedField(fields,{quote:"规则"}),null);
-  assert.equal(context.selectedField(fields,{quote:"规则",claimId:"reason"}),"claim/reason/text");
-  assert.equal(context.selectedField(fields,{quote:"领取",claimId:"reason"}),null);
-});
-
-test("personal examples exclude AI edits and only still-unread, unedited chapters receive them",()=>{
-  const pages = ["a","b","c","d","e","f"].map(id=>({id,title:id,question:"长句",blocks:[]}));
-  const report = {pages,claims:[]};
-  const hand = {pageId:"a",id:"question",before:"长句",after:"短句",by:"user"};
-  const edits = [hand,{...hand,pageId:"b",by:"agent"}];
-  const scope = context.adaptationScope(report,edits,{"p/c":"read","p/d":{flag:true}});
-  assert.deepEqual(Array.from(scope.pages),["b","d","e","f"]);
-  assert.deepEqual(Array.from(scope.examples),[hand]);
-  const candidate = structuredClone(report);
-  for (const page of candidate.pages) page.question = "Agent 简写";
-  edits.push({...hand,pageId:"e"});
-  const state = {pending:{pages:scope.pages},edits};
-  const result = context.importAdaptation(report,candidate,state,{"p/b":{read:true},"p/f":"read"});
-  assert.equal(result.count,1);
-  assert.equal(result.edits.at(-1).pageId,"d");
-  assert.equal(result.edits.at(-1).after,"Agent 简写");
-  assert.deepEqual(result.edits.slice(0,3),edits);
-});
-
-test("guide edits cover the plan, example and decisions without rewriting the evidence",()=>{
-  const report = JSON.parse(fs.readFileSync(path.join(__dirname,"legacy.json"),"utf8")).report;
-  const original = structuredClone(report);
-  const {plan,decisions} = report.brief;
-  const changes = [
-    ["claim/"+plan[0].claim+"/text","按折扣前的金额算。"],
-    ["example/input","假设正好 100 元。"],
-    ["decision/"+decisions[0].claim+"/suggestion","先对照已有订单。"]
-  ].map(([id,after])=>({id,after,pageId:"",by:"user",before:context.readingSheet(report,"").fields.get(id).before}));
-  const result = context.readingSheet(report,"",changes);
-  assert.equal(result.claims.get(plan[0].claim).text,changes[0].after);
-  assert.equal(result.page.brief.example.input,changes[1].after);
-  assert.equal(result.page.brief.decisions[0].suggestion,changes[2].after);
-  assert.deepEqual(report,original);
-  report.brief.decisions = [];
-  assert.equal(context.readingSheet(report,"",changes).conflicts.length,1);
-  delete report.brief;
-  assert.equal(context.readingSheet(report,"",changes).conflicts.length,3);
+test("pre-existing browser drafts remain readable without rewriting source, evidence or ratings",()=>{
+  const report = JSON.parse(fs.readFileSync(path.join(__dirname,"../skills/reviewpilot/references/minimal.json"))).report;
+  const data = {report,version:"v"};
+  const original = structuredClone(data);
+  const c = report.claims[0], f = report.fileReviews[0];
+  const edits = [
+    {pageId:"",id:"claim/"+c.id+"/text",before:c.text,after:"先解释原因。",by:"user"},
+    {pageId:"",id:"example/input",before:report.brief.example.input,after:"输入 100 元。"},
+    {pageId:"file/"+f.path,id:"description",before:f.description,after:"文件用途。",by:"agent"},
+    {pageId:"file/"+f.path,id:"priority",before:f.priority,after:"low"},
+    {pageId:"",id:"title",before:"失效的原文",after:"错误的覆盖"}
+  ];
+  const saved = {edits,pending:{ticket:"stale"}};
+  const {polished} = context.reportEditions(data,saved);
+  assert.equal(polished.report.claims[0].text,"先解释原因。");
+  assert.equal(polished.report.brief.example.input,"输入 100 元。");
+  assert.equal(polished.report.fileReviews[0].description,"文件用途。");
+  assert.equal(polished.report.fileReviews[0].priority,f.priority);
+  assert.equal(polished.report.title,report.title);
+  assert.deepEqual(polished.report.claims[0].refs,c.refs);
+  assert.notEqual(polished.version,data.version);
+  assert.deepEqual(data,original);
+  assert.equal(saved.pending.ticket,"stale");
+  assert.equal(context.reportEditions(data,{edits:edits.slice(3)}).polished,undefined);
+  assert.equal(context.reportEditions(data,null).polished,undefined);
 });
 
 test("new reports use a short summary and per-file notes, not hidden chapters",()=>{
@@ -138,6 +105,37 @@ test("new reports use a short summary and per-file notes, not hidden chapters",(
   assert.match(prompts.answer.questions.format,/ranges.base/);
 });
 
+test("generation, inheritance and updates share the same explanation rules",()=>{
+  const prompts = JSON.parse(fs.readFileSync(path.join(__dirname,"../web/tasks.json"),"utf8"));
+  const {reader,brief,detail} = prompts.create;
+  for (const kind of ["create","inherit","upgrade"]) {
+    const rules = context.writingInstructions(prompts,kind,null);
+    assert.deepEqual([...rules],[prompts[kind].action,prompts.clarity,reader,brief,detail]);
+    assert.doesNotMatch(rules.join("\n"),/800 字|40 至 100 字/);
+  }
+  assert.match(prompts.clarity,/统计对象.*单位.*条件/);
+  assert.match(prompts.clarity,/易混术语/);
+  assert.match(brief,/谁要开启或适配/);
+  assert.match(brief,/谁在什么场景做了什么/);
+  assert.match(detail,/新增文件.*为什么/);
+  assert.deepEqual([...context.writingInstructions(prompts,"files",null)],
+    [prompts.files.action,prompts.clarity,detail]);
+});
+
+test("answers and rewrites keep context without asking for a full report",()=>{
+  const prompts = JSON.parse(fs.readFileSync(path.join(__dirname,"../web/tasks.json"),"utf8"));
+  for (const kind of ["answer","upgrade"]) {
+    const rules = context.writingInstructions(prompts,kind,[{number:1}]);
+    assert.deepEqual([...rules],[prompts[kind].questions.action,prompts.clarity]);
+  }
+  assert.match(prompts.upgrade.questions.action,/场景.*条件.*原因.*反例/);
+  assert.match(prompts.upgrade.questions.action,/独立核实/);
+  assert.match(prompts.polish.action,/不得补造/);
+  for (const kind of ["polish","rate"]) {
+    assert.deepEqual([...context.writingInstructions(prompts,kind,null)],[prompts[kind].action]);
+  }
+});
+
 test("question batches retain old and new line segments and the renamed path",()=>{
   const rows = [{old:5,new:10},{old:6},{new:11},{new:23}].map(dataset=>({dataset}));
   const ranges = context.diffRanges(rows);
@@ -148,22 +146,6 @@ test("question batches retain old and new line segments and the renamed path",()
   assert.equal(code.ranges.head[1][0],23);
   assert.equal(description.path,"other.ts");
   assert.equal(description.part,"description");
-});
-
-test("summary and per-file edits keep stable file paths, respect read marks and ignore stale descriptions",()=>{
-  const example = JSON.parse(fs.readFileSync(path.join(__dirname,"../skills/reviewpilot/references/minimal.json"))).report;
-  const report = context.fileReadingModel(example);
-  assert.equal(example.pages.length,0);
-  const intro = context.readingSheet(report,"");
-  for (const id of ["why","api","effect","proof"]) assert.ok(intro.claims.has(id));
-  const id = "file/src/discount.ts";
-  const sheet = context.readingSheet(report,id);
-  const item = sheet.fields.get("description");
-  const edits = [{pageId:id,id:"description",before:item.before,after:"simpler",by:"user"}];
-  assert.equal(context.readingSheet(report,id,edits).page.description,"simpler");
-  assert.equal(context.adaptationScope(report,[],{["p/"+id]:"read"}).pages.length,0);
-  report.pages[0].description = "new text";
-  assert.equal(context.readingSheet(report,id,edits).conflicts.length,1);
 });
 
 test("local materials stay optional and have task-specific verification instructions",()=>{
@@ -199,7 +181,8 @@ test("preserve legacy progress and distinguish reading from review",()=>{
 
 function memoryStorage() {
   const data = new Map();
-  context.localStorage = {getItem:key=>data.get(key) ?? null, setItem:(k,v)=>data.set(k,v),
+  context.localStorage = {get length(){return data.size;}, key:i=>[...data.keys()][i],
+    getItem:key=>data.get(key) ?? null, setItem:(k,v)=>data.set(k,v),
     removeItem:key=>data.delete(key)};
   return data;
 }
@@ -265,4 +248,122 @@ test("unbound code questions attach only once without moving legacy report quest
   context.attachPendingQuestions("q/","second",false);
   assert.deepEqual(JSON.parse(data.get("q/first")),[{number:3},{...pending,number:4}]);
   assert.ok(!data.has("q/second") && !data.has("q/@pending"));
+});
+
+test("a rewrite archives its exact batch once, with the original question and quote intact",()=>{
+  const item = {number:1,question:"为什么？",quote:"原文",batch:"batch",batchVersion:"a",
+    understood:true,createdAt:10,ranges:{head:[[8,10]]}};
+  const items = [item,{...item,number:2,understood:false},{...item,number:3,batch:"other"}];
+  const receipt = {batch:"batch",source:"a",numbers:[1,2,3]};
+  const keep = context.remainingQuestions(items,receipt);
+  const saved = context.archiveQuestions(items,q=>!keep.includes(q),true,20);
+  assert.equal(saved[0].quote,item.quote);
+  assert.equal(saved[0].createdAt,10);
+  assert.equal(saved[0].archivedAt,20);
+  assert.equal(saved[0].rewritten,true);
+  assert.equal(saved[0].batch,undefined);
+  assert.deepEqual(saved[0].ranges,item.ranges);
+  assert.equal(saved[1],items[1]);
+  assert.equal(saved[2],items[2]);
+  assert.equal(context.remainingQuestions(saved,receipt).length,3);
+  const manual = context.archiveQuestions(saved,()=>true,false,30);
+  assert.equal(manual[0],saved[0]);
+  assert.equal(manual[1].rewritten,false);
+  assert.equal(context.questionBatch(manual,true,"b").length,0);
+  assert.equal(context.questionBatch(manual,false,"b").length,0);
+  assert.equal(items[0].archivedAt,undefined);
+});
+
+test("history groups old and new report lists by repository and filters by commit, status, source and quote",()=>{
+  const data = memoryStorage();
+  const prefix = "rp:questions:D:\\reports\\project\\";
+  const first = "a".repeat(40), second = "b".repeat(64);
+  const q = {number:1,question:"为什么？",quote:"满 100 元",location:"AI 摘要",understood:true};
+  data.set(prefix+first+"/main",JSON.stringify([q]));
+  data.set(prefix+first+"/codex-123",JSON.stringify([{...q,part:"code",path:"src/a.ts",archivedAt:20,rewritten:true}]));
+  data.set(prefix+second+"/@pending",JSON.stringify([{...q,part:"description",createdAt:30,understood:false}]));
+  data.set(prefix+second+"/broken","not json");
+  data.set("rp:questions:D:\\reports\\other\\"+first+"/main",JSON.stringify([q]));
+  const {entries,skipped} = context.historyEntries(context.localStorage,prefix);
+  assert.equal(skipped,1);
+  assert.equal(entries.length,3);
+  assert.deepEqual(Array.from(entries,e=>e.status),["waiting","rewritten","understood"]);
+  assert.equal(context.filterHistory(entries,{query:"100",sha:first}).length,2);
+  assert.equal(context.filterHistory(entries,{query:"SRC",part:"code",status:"rewritten"})[0].report,"codex-123");
+  assert.equal(context.filterHistory(entries,{query:"",part:"summary",sha:second}).length,0);
+});
+
+test("answers belong to one report and question, stay searchable after archiving and can be cleared separately",()=>{
+  const data = memoryStorage(), prefix = "repo/", head = "a".repeat(40), key = prefix+head+"/one";
+  const q = {number:1,question:"谁负责？",quote:"原文",understood:false,createdAt:1};
+  const other = {...q,number:2,question:"另一条"};
+  data.set(key,JSON.stringify([q,other]));
+  data.set(prefix+head+"/two",JSON.stringify([q]));
+  const entries = ()=>context.historyEntries(context.localStorage,prefix).entries;
+  const first = ()=>entries().find(r=>r.key===key && r.item.number===1);
+  const text = "分两步\n\n保留换行 <img> & ABC";
+  const row = first(), next = context.withAnswer(row.item,"  "+text+"\n");
+  assert.ok(context.replaceHistoryItem(context.localStorage,row,next));
+  assert.equal(row.item.answer,undefined);
+  assert.deepEqual(JSON.parse(data.get(key)),[{...q,answer:text},other]);
+  assert.equal(first().status,"waiting");
+  assert.equal(context.questionBatch([next],false,"")[0].answer,undefined);
+  const archived = context.archiveQuestions(JSON.parse(data.get(key)),item=>item.number===1,false,2);
+  data.set(key,JSON.stringify(archived));
+  const results = context.filterHistory(entries(),{query:"abc",status:"archived"});
+  assert.equal(results.length,1);
+  assert.equal(results[0].key,key);
+  assert.equal(results[0].item.answer,text);
+  const edit = context.withAnswer(first().item,"补充说明");
+  assert.ok(context.replaceHistoryItem(context.localStorage,first(),edit));
+  assert.equal(first().item.answer,"补充说明");
+  assert.ok(context.replaceHistoryItem(context.localStorage,first(),context.withAnswer(edit,"  \n")));
+  assert.deepEqual(JSON.parse(data.get(key)),[{...q,archivedAt:2,rewritten:false},other]);
+  assert.deepEqual(JSON.parse(data.get(prefix+head+"/two")),[q]);
+});
+
+test("stale answer edits cannot replace or resurrect a changed question, and preserve changes to other rows",()=>{
+  const data = memoryStorage(), key = "report";
+  const item = {number:1,question:"原问题",quote:"原文",archivedAt:10,rewritten:true};
+  const row = {key,item}, answer = context.withAnswer(item,"回答");
+  const other = {...item,number:2,answer:"在另一个标签页添加"};
+  data.set(key,JSON.stringify([other,item]));
+  assert.ok(context.replaceHistoryItem(context.localStorage,row,answer));
+  assert.equal(context.replaceHistoryItem(context.localStorage,row,context.withAnswer(item,"过期")),false);
+  assert.equal(context.replaceHistoryItem(context.localStorage,row,null),false);
+  assert.deepEqual(JSON.parse(data.get(key)),[other,{...item,answer:"回答"}]);
+  assert.ok(context.replaceHistoryItem(context.localStorage,{key,item:answer},null));
+  assert.equal(context.replaceHistoryItem(context.localStorage,row,answer),false);
+  assert.deepEqual(JSON.parse(data.get(key)),[other]);
+  data.set(key,JSON.stringify([{...item,question:"同编号的新问题"}]));
+  assert.equal(context.replaceHistoryItem(context.localStorage,row,answer),false);
+  assert.throws(()=>context.replaceHistoryItem({getItem:()=>JSON.stringify([item]),
+    setItem(){throw new Error("quota");}},row,answer),/quota/);
+  assert.equal(item.answer,undefined);
+});
+
+test("manual archives made before report generation stay in history and out of its active list",()=>{
+  const data = memoryStorage();
+  const archived = {number:1,part:"code",archivedAt:17,rewritten:false};
+  const open = {number:2,part:"code"};
+  data.set("q/@pending",JSON.stringify([archived,open]));
+  context.attachPendingQuestions("q/","tag",false);
+  assert.deepEqual(JSON.parse(data.get("q/@pending")),[archived]);
+  assert.deepEqual(JSON.parse(data.get("q/tag")),[open]);
+});
+
+test("analysis shares only the filtered questions by default, with optional bounded quotes",()=>{
+  const rules = JSON.parse(fs.readFileSync(path.join(__dirname,"../web/tasks.json"),"utf8")).history;
+  const sha = "b".repeat(40);
+  const row = {sha,key:"private-dir",report:"internal-tag",status:"archived",part:"code",
+    item:{question:'解释 "A"\n与 B',answer:"private-answer",quote:"private code"+"a".repeat(600)+"END",path:"private-file",version:"private-version"}};
+  const text = context.analysisPrompt(rules,[row],false);
+  assert.match(text,/不修改文件/);
+  assert.doesNotMatch(text,/private|internal-tag/);
+  const sample = JSON.parse(text.split("\n").at(-1));
+  assert.equal(sample.question,row.item.question);
+  assert.equal(sample.status,"手动归档");
+  const withText = context.analysisPrompt(rules,[row],true);
+  assert.match(withText,/private code/);
+  assert.doesNotMatch(withText,/END|private-file|private-dir|private-answer/);
 });

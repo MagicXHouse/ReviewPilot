@@ -8,7 +8,7 @@ function attachPendingQuestions(prefix, name, legacy) {
   try {
     const old = JSON.parse(localStorage.getItem(pending));
     if (!Array.isArray(old) || !old.length) return;
-    const moving = old.filter(q=>!legacy || (q.part==="code" && q.version===""));
+    const moving = old.filter(q=>!q.archivedAt && (!legacy || (q.part==="code" && q.version==="")));
     if (!moving.length) return;
     const items = JSON.parse(localStorage.getItem(target)) || [];
     let next = items.at(-1)?.number || 0;
@@ -42,7 +42,7 @@ function questionOffset(text, item, version) {
 }
 
 function questionBatch(items, rewrite, version) {
-  return items.filter(q=>q.understood===rewrite).map(q=>({
+  return items.filter(q=>!q.archivedAt && q.understood===rewrite).map(q=>({
     number:q.number, location:q.location, pageId:q.pageId, blockId:q.blockId, claimId:q.claimId,
     ...(q.path && {path:q.path,previous:q.previous,part:q.part,head:q.head,base:q.base,ranges:q.ranges}),
     quote:q.quote, question:q.question, sourceVersion:q.version, reportChanged:q.version!==version
@@ -68,12 +68,23 @@ function diffRanges(rows) {
 
 function remainingQuestions(items, receipt) {
   if (!receipt?.batch || !Array.isArray(receipt.numbers)) return items;
-  return items.filter(q=>!q.understood || q.batch!==receipt.batch ||
+  return items.filter(q=>q.archivedAt || !q.understood || q.batch!==receipt.batch ||
     q.batchVersion!==receipt.source || !receipt.numbers.includes(q.number));
+}
+
+// Keep archived rows under the original report key. Changing status takes one storage write.
+function archiveQuestions(items, select, rewritten, time = Date.now()) {
+  return items.map(item=>{
+    if (item.archivedAt || !select(item)) return item;
+    const {batch,batchVersion,...saved} = item;
+    return {...saved,archivedAt:time,rewritten};
+  });
 }
 
 const readingQuestions = (() => {
   let key, version, items = [], current, pending, editing, jump, send, unsaved = false;
+  let stored;
+  const active = () => items.filter(q=>!q.archivedAt);
   const panel = $("questionList"), editor = $("questionEditor"), picker = $("textActions");
   const input = $("questionInput");
 
@@ -89,7 +100,7 @@ const readingQuestions = (() => {
     let text = "", group;
     for (let node=walker.nextNode(); node; node=walker.nextNode()) {
       const parent = node.parentElement;
-      if (!lines && parent.closest("button:not(.term),a,.badge,[hidden],.edition-bar")) continue;
+      if (!lines && parent.closest("button:not(.term),a,.badge,[hidden]")) continue;
       const block = lines ? parent : parent.closest("p,h2,h3,li,td,summary,pre") || parent;
       if (group && group!==block) text += "\n";
       group = block;
@@ -108,7 +119,7 @@ const readingQuestions = (() => {
   }
   function rangeFor(index,item) {
     // The selected Git lines survive a rewrite of the report for the same comparison.
-    const start = questionOffset(index.text,item,item.part==="code" ? item.version : version);
+    const start = questionOffset(index.text,item,item.part==="code" ? item.version : current.shownVersion);
     if (start<0) return null;
     const end = start+item.quote.length;
     const a = index.spans.find(s=>s.start<=start && start<s.end);
@@ -128,7 +139,7 @@ const readingQuestions = (() => {
     if (!globalThis.CSS?.highlights) return;
     CSS.highlights.delete("reading-question");
     const indexes = new Map(), ranges = [];
-    for (const item of items.filter(sameView)) {
+    for (const item of active().filter(sameView)) {
       const root = questionRoot(item);
       if (!indexes.has(root)) indexes.set(root,indexText(root));
       const range = rangeFor(indexes.get(root),item);
@@ -140,9 +151,9 @@ const readingQuestions = (() => {
     picker.hidden = true;
     pending = null;
   }
-  function show(root,place,matchEdit) {
+  function show(root,place,shownVersion = version) {
     dismiss();
-    current = root ? {root,place,matchEdit} : null;
+    current = root ? {root,place,shownVersion} : null;
     highlight();
   }
   function selection() {
@@ -170,7 +181,7 @@ const readingQuestions = (() => {
     const rect = range.getClientRects()[0];
     if (!anchor || !rect) return;
     const parent = first.node.parentElement;
-    pending = {...place,...anchor,version,understood:false,
+    pending = {...place,...anchor,version:current.shownVersion,understood:false,
       claimId:parent.closest("[data-claim]")?.dataset.claim,
       blockId:parent.closest("[data-block]")?.dataset.block};
     if (place.view==="diff") {
@@ -186,13 +197,6 @@ const readingQuestions = (() => {
       }
       pending.location = place.path+" · "+detail;
     }
-    const editPassage = pending.part!=="code" && !parent.closest("pre,code") && current.matchEdit?.(pending);
-    $("editSelection").hidden = !editPassage;
-    $("editSelection").onclick = ()=>{
-      dismiss();
-      window.getSelection().removeAllRanges();
-      editPassage();
-    };
     picker.hidden = false;
     picker.style.left = Math.max(8,Math.min(rect.left,innerWidth-picker.offsetWidth-8))+"px";
     const above = rect.top-picker.offsetHeight-7;
@@ -226,6 +230,7 @@ const readingQuestions = (() => {
     if (!editing || !input.value.trim()) return;
     if (!items.includes(editing)) {
       editing.number = (items.at(-1)?.number || 0)+1;
+      editing.createdAt = Date.now();
       items.push(editing);
     }
     if (editing.question!==input.value.trim()) delete editing.batch;
@@ -234,14 +239,49 @@ const readingQuestions = (() => {
     persist();
     if (!panel.open) toast(unsaved ? "无法保存到本机，疑问仅在当前页保留" : "已添加到阅读疑问");
   };
+  function readSaved() {
+    try {
+      const raw = localStorage.getItem(key);
+      const saved = JSON.parse(raw) || [];
+      if (!Array.isArray(saved)) throw new Error();
+      stored = raw;
+      items = saved;
+      return true;
+    } catch { unsaved = true; return false; }
+  }
+  function writeSaved(next) {
+    if (localStorage.getItem(key)!==stored) throw new Error();
+    const raw = JSON.stringify(next);
+    localStorage.setItem(key,raw);
+    stored = raw;
+    unsaved = false;
+  }
   function persist(statusOnly = false) {
-    try { localStorage.setItem(key,JSON.stringify(items)); unsaved = false; }
+    try { writeSaved(items); }
     catch { unsaved = true; }
     if (statusOnly) updateActions();
     else refresh();
   }
+  function archive(select, rewritten = false) {
+    const next = archiveQuestions(items,select,rewritten);
+    const count = next.filter((q,i)=>q!==items[i]).length;
+    if (!count) return false;
+    try { writeSaved(next); }
+    catch {
+      toast("归档未保存，疑问仍在待处理列表。请检查浏览器存储或刷新后重试。");
+      return false;
+    }
+    items = next;
+    refresh();
+    toast(count+" 条疑问"+(rewritten ? "已改写并归档" : "已归档"));
+    return true;
+  }
+  function storageChanged(changedKey) {
+    if (key && (!changedKey || key===changedKey) && !unsaved && !editor.open && readSaved()) refresh();
+  }
+  window.addEventListener("storage",event=>storageChanged(event.key));
   function refresh() {
-    $("questionCount").textContent = items.length;
+    $("questionCount").textContent = active().length;
     highlight();
     if (panel.open) draw();
   }
@@ -262,8 +302,9 @@ const readingQuestions = (() => {
   function draw() {
     const cards = $("questionCards");
     cards.replaceChildren();
-    if (!items.length) cards.append(el("p","选中 AI 摘要、文件修改说明或代码，点「添加疑问」。","questions-empty"));
-    for (const item of items) {
+    const open = active();
+    if (!open.length) cards.append(el("p","选中 AI 摘要、文件修改说明或代码，点「添加疑问」。","questions-empty"));
+    for (const item of open) {
       const card = el("section",undefined,"question-card");
       card.append(link("#"+item.number+"　"+item.location,()=>locate(item)));
       if (item.part!=="code" && item.version!==version) card.append(el("small","报告已更新 · 以下为原文快照","old-quote"));
@@ -287,14 +328,15 @@ const readingQuestions = (() => {
         persist();
       });
       remove.onblur = ()=>{ remove.textContent = "删除"; };
-      actions.append(label,link("编辑",()=>edit(item)),remove);
+      actions.append(label,link("编辑",()=>edit(item)),link("归档",()=>archive(q=>q===item)),remove);
       card.append(actions);
       cards.append(card);
     }
     updateActions();
   }
   function updateActions() {
-    const understood = items.filter(q=>q.understood).length, waiting = items.length-understood;
+    const open = active();
+    const understood = open.filter(q=>q.understood).length, waiting = open.length-understood;
     $("askQuestions").textContent = "复制解答任务 · "+waiting;
     $("rewriteQuestions").textContent = "复制改写任务 · "+understood;
     $("askQuestions").disabled = !waiting;
@@ -316,7 +358,7 @@ const readingQuestions = (() => {
     let batchId;
     if (rewrite) {
       batchId = crypto.randomUUID().replaceAll("-","");
-      for (const q of items) {
+      for (const q of active()) {
         if (q.understood) Object.assign(q,{batch:batchId,batchVersion:version});
       }
       persist();
@@ -326,10 +368,10 @@ const readingQuestions = (() => {
   $("askQuestions").onclick = ()=>batch(false);
   $("rewriteQuestions").onclick = ()=>batch(true);
   $("clearUnderstood").onclick = ()=>{
-    const count = items.filter(q=>q.understood).length;
-    if (!count || !confirm("删除已勾选的 "+count+" 条疑问？未勾选的会保留。此操作无法撤销。")) return;
-    items = items.filter(q=>!q.understood);
-    persist();
+    const count = active().filter(q=>q.understood).length;
+    if (count && confirm("把已理解的 "+count+" 条疑问移到「历史问题」？归档后不再参与改写。")) {
+      archive(q=>q.understood);
+    }
   };
   function bind(reportKey,reportVersion,label,onJump,onSend,receipt) {
     $("questions").hidden = !reportKey;
@@ -340,12 +382,8 @@ const readingQuestions = (() => {
       key = reportKey;
       unsaved = false;
       items = [];
-      if (key) {
-        try {
-          const saved = JSON.parse(localStorage.getItem(key));
-          if (Array.isArray(saved)) items = saved;
-        } catch { unsaved = true; }
-      }
+      stored = null;
+      if (key) readSaved();
     }
     show(null);
     version = reportVersion;
@@ -353,21 +391,239 @@ const readingQuestions = (() => {
     send = onSend;
     $("questionReport").textContent = label || "";
     if (key && receipt && !unsaved) {
-      // Another tab might have edited, unchecked or added a question while the Agent was working.
-      try {
-        const saved = JSON.parse(localStorage.getItem(key));
-        if (Array.isArray(saved)) items = saved;
-      } catch { unsaved = true; }
-      const remaining = remainingQuestions(items,receipt);
-      if (!unsaved && remaining.length<items.length) {
-        const count = items.length-remaining.length;
-        items = remaining;
-        persist();
-        toast(unsaved ? "疑问清理未保存" : "已移除 "+count+" 条改写完成的疑问");
-        return true;
+      // Re-read before matching a receipt, since another tab may have edited or unchecked a question.
+      if (readSaved()) {
+        const remaining = new Set(remainingQuestions(items,receipt));
+        if (remaining.size<items.length && archive(q=>!remaining.has(q),true)) return true;
       }
     }
     refresh();
   }
-  return {bind,show};
+  return {bind,show,storageChanged};
+})();
+
+const questionSources = {summary:"AI 摘要",description:"修改说明",code:"代码"};
+const questionStates = {waiting:"待解答",understood:"已理解",rewritten:"已改写",archived:"手动归档"};
+
+// Read existing lists directly so questions from older reports do not need migration or a second copy.
+function historyEntries(storage, prefix) {
+  const entries = [];
+  let skipped = 0;
+  for (let i=0;i<storage.length;i++) {
+    const key = storage.key(i);
+    if (!key?.startsWith(prefix)) continue;
+    const match = /^([a-f0-9]{40}|[a-f0-9]{64})[\\/]([\w@-]+)$/.exec(key.slice(prefix.length));
+    if (!match) continue;
+    try {
+      const list = JSON.parse(storage.getItem(key));
+      for (const item of list) {
+        if (typeof item?.question!=="string" || typeof item.quote!=="string") continue;
+        const status = item.archivedAt ? item.rewritten ? "rewritten" : "archived" :
+          item.understood ? "understood" : "waiting";
+        const part = item.part==="code" || item.part==="description" ? item.part : "summary";
+        entries.push({key,sha:match[1],report:match[2],item,status,part,time:item.archivedAt || item.createdAt || 0});
+      }
+    } catch { skipped++; }
+  }
+  entries.sort((a,b)=>b.time-a.time || b.item.number-a.item.number);
+  return {entries,skipped};
+}
+
+function filterHistory(entries,{sha,part,status,query}) {
+  const text = query.trim().toLowerCase();
+  return entries.filter(row=>{
+    if ((sha && sha!==row.sha) || (part && part!==row.part) || (status && status!==row.status)) return false;
+    const q = row.item;
+    return !text || [q.question,q.answer,q.quote,q.path,q.location,q.commitTitle,q.style,row.sha,row.report]
+      .some(field=>typeof field==="string" && field.toLowerCase().includes(text));
+  });
+}
+
+// Re-read the report's list so a different tab's changes to other questions survive.
+function replaceHistoryItem(storage,row,next) {
+  const records = JSON.parse(storage.getItem(row.key));
+  if (!Array.isArray(records)) return false;
+  const index = records.findIndex(q=>q?.number===row.item.number);
+  if (index<0 || JSON.stringify(records[index])!==JSON.stringify(row.item)) return false;
+  if (next===null) records.splice(index,1);
+  else records[index] = next;
+  storage.setItem(row.key,JSON.stringify(records));
+  return true;
+}
+
+function withAnswer(item,text) {
+  const next = {...item,answer:text.trim()};
+  if (!next.answer) delete next.answer;
+  return next;
+}
+
+function analysisPrompt(rules,entries,includeQuotes) {
+  const samples = entries.map(({sha,item,part,status},i)=>JSON.stringify({
+    number:i+1,commit:sha.slice(0,10),source:questionSources[part],status:questionStates[status],
+    style:item.style,question:item.question,
+    ...(includeQuotes && {quote:item.quote.length>500 ? item.quote.slice(0,500)+"…（截断）" : item.quote})
+  }));
+  return [rules.action,rules.method,rules.output,samples.join("\n")].join("\n\n");
+}
+
+const questionHistory = (() => {
+  let prefix, head, entries = [], filtered = [], skipped = 0;
+  const list = $("historyRecords"), query = $("historyQuery"), scope = $("historyScope");
+  const source = $("historySource"), status = $("historyStatus");
+  function remove(row) {
+    const warning = row.item.archivedAt ? "" : "这条问题也会从阅读疑问中移除。";
+    if (!confirm("永久删除这条问题、原文快照和回答？"+warning+"此操作无法撤销。")) return;
+    try {
+      if (replaceHistoryItem(localStorage,row,null)) readingQuestions.storageChanged(row.key);
+      else toast("这条问题已经变更，请重新确认。");
+      refresh();
+    } catch { toast("删除失败，请检查浏览器存储。"); }
+  }
+  function editAnswer(row,details) {
+    const dialog = $("answerEditor"), input = $("answerInput"), error = $("answerError");
+    const original = row.item.answer || "";
+    $("answerTitle").textContent = original ? "编辑回答" : "添加回答";
+    $("answerQuestion").textContent = "#"+row.item.number+"　"+row.item.question;
+    error.textContent = "";
+    input.value = original;
+    input.oninput = ()=>{
+      $("saveAnswer").disabled = input.value.trim()===original;
+      $("saveAnswer").textContent = original && !input.value.trim() ? "清除回答" : "保存回答";
+    };
+    input.oninput();
+    $("answerForm").onsubmit = e=>{
+      e.preventDefault();
+      const next = withAnswer(row.item,input.value);
+      if (!next.answer && (!original || !confirm("清除这条回答？问题和原文快照会保留。"))) return;
+      try {
+        if (!replaceHistoryItem(localStorage,row,next)) {
+          error.textContent = "这条问题或回答已变更。请先复制你的文字，再重新打开核对。";
+          return;
+        }
+      } catch {
+        error.textContent = "回答未保存。请检查浏览器存储，或先复制你的文字。";
+        return;
+      }
+      dialog.close();
+      readingQuestions.storageChanged(row.key);
+      row.item = next;
+      if (!details.isConnected || !filterHistory([row],{query:query.value}).length) return refresh();
+      const updated = card(row);
+      updated.open = true;
+      details.replaceWith(updated);
+      updated.querySelector("summary").focus({preventScroll:true});
+    };
+    dialog.showModal();
+  }
+  function card(row) {
+    const {item:q,sha,report,part,status,time} = row;
+    const details = el("details",undefined,"history-question");
+    const top = el("summary");
+    const label = el("span",questionStates[status],"question-state "+status);
+    const meta = el("span",undefined,"history-meta");
+    const commit = el("code",sha.slice(0,10));
+    commit.title = sha;
+    meta.append(el("b",questionSources[part]),commit);
+    if (q.answer) meta.append(el("b","有回答","has-answer"));
+    if (q.commitTitle) meta.append(el("span",q.commitTitle));
+    if (time) meta.append(el("time",new Date(time).toLocaleString("zh-CN",{hour12:false})));
+    top.append(label,el("strong",q.question),meta);
+    const body = el("div",undefined,"history-passage");
+    body.append(el("div",q.location || q.path || questionSources[part]),el("blockquote",q.quote));
+    const answer = el("section",undefined,"history-answer");
+    const heading = el("div"), edit = el("button",q.answer ? "编辑回答" : "添加回答","link");
+    edit.onclick = ()=>editAnswer(row,details);
+    heading.append(el("b","回答"),edit);
+    answer.append(heading,el("p",q.answer || "暂无回答"));
+    body.append(answer);
+    const foot = el("div",undefined,"history-foot");
+    const name = report==="@pending" ? "提问时暂无报告" : report==="main" ? "历史报告" : report;
+    const del = el("button","删除","link");
+    del.onclick = ()=>remove(row);
+    foot.append(el("span",[name,q.style,"#"+q.number].filter(Boolean).join(" · ")),del);
+    body.append(foot);
+    details.append(top,body);
+    return details;
+  }
+  function more(start) {
+    const block = filtered.slice(start,start+40);
+    list.append(...block.map(card));
+    const next = start+block.length;
+    if (next<filtered.length) {
+      const button = el("button","加载更多问题","link history-more");
+      button.onclick = ()=>{button.remove();more(next);};
+      list.append(button);
+    }
+  }
+  function render() {
+    filtered = filterHistory(entries,{query:query.value,part:source.value,status:status.value,
+      sha:scope.value==="commit" ? head : ""});
+    const count = new Set(filtered.map(r=>r.sha)).size;
+    $("historyCount").textContent = filtered.length+" 条问题 · "+count+" 个提交"+
+      (skipped ? " · "+skipped+" 份记录无法读取" : "");
+    $("historyReset").hidden = !(query.value || source.value || status.value || scope.value==="commit");
+    $("analyzeHistory").disabled = !filtered.length;
+    list.replaceChildren();
+    list.scrollTop = 0;
+    if (!entries.length) {
+      const empty = el("div",undefined,"history-empty");
+      empty.append(el("h2","还没有历史问题"),el("p","在 AI 摘要或精读里选中原文，点「添加疑问」。保存后就能在这里找到，改写成功后也会保留。"),
+        el("p","问题多了，可以按来源筛选，点「分析提示词」整理给 Agent。"));
+      list.append(empty);
+    } else if (!filtered.length) list.append(el("p","没有匹配的问题，试试其他关键词或重置筛选。","questions-empty"));
+    else more(0);
+  }
+  function refresh() {
+    if (!prefix || $("questionHistory").hidden) return;
+    try { ({entries,skipped} = historyEntries(localStorage,prefix)); }
+    catch {
+      entries = filtered = [];
+      $("historyCount").textContent = "无法读取历史问题，请检查浏览器本地存储权限。";
+      $("analyzeHistory").disabled = true;
+      list.replaceChildren();
+      return;
+    }
+    render();
+  }
+  function resetFilters() {
+    query.value = source.value = status.value = "";
+    scope.value = "repo";
+  }
+  function open(directory,sha) {
+    const repoPrefix = "rp:questions:"+directory.slice(0,-sha.length);
+    if (repoPrefix!==prefix) resetFilters();
+    prefix = repoPrefix;
+    head = sha;
+    refresh();
+  }
+  query.oninput = source.onchange = status.onchange = scope.onchange = render;
+  $("historyReset").onclick = ()=>{resetFilters();render();};
+  window.addEventListener("storage",event=>{
+    if (prefix && (!event.key || event.key.startsWith(prefix))) refresh();
+  });
+
+  function analyze(rules) {
+    if (!filtered.length) return;
+    const recent = filtered.slice(0,50);
+    const input = $("analysisText"), include = $("includeQuotes");
+    $("analysisNote").textContent = (filtered.length>recent.length ? "取筛选结果中最近 50 条" : "包含筛选出的 "+recent.length+" 条问题")+
+      "。请先检查内容，再复制给 Agent。页面不会自动发送数据或修改提示词。";
+    include.checked = false;
+    include.onchange = ()=>{
+      input.value = analysisPrompt(rules,recent,include.checked);
+      $("analysisStatus").textContent = "";
+    };
+    include.onchange();
+    $("historyAnalysis").showModal();
+  }
+  $("copyAnalysis").onclick = async ()=>{
+    try {
+      await navigator.clipboard.writeText($("analysisText").value);
+      $("analysisStatus").textContent = "已复制，粘贴到 Agent 窗口";
+    } catch {
+      $("analysisText").select();
+      $("analysisStatus").textContent = "请按 Ctrl+C 复制";
+    }
+  };
+  return {open,analyze};
 })();

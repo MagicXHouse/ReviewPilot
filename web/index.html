@@ -10,7 +10,6 @@
   <script defer src="/app.js"></script>
 
   <script defer src="/questions.js"></script>
-  <script defer src="/personal.js"></script>
   <script defer src="/preferences.js"></script>
   <script defer src="/reader.js"></script>
   <script defer src="/lookup.js"></script>
@@ -88,13 +87,46 @@
           <nav aria-label="查看内容">
             <button id="guideTab" aria-pressed="true"><i data-icon="spark"></i>AI 摘要</button>
             <button id="diffTab" aria-pressed="false"><i data-icon="diff"></i>精读</button>
+            <button id="historyTab" aria-pressed="false" disabled><i data-icon="clock"></i>历史问题</button>
           </nav>
+          <button class="primary" id="analyzeHistory" hidden disabled><i data-icon="spark"></i>分析提示词</button>
           <button class="primary" id="mission"><i data-icon="copy"></i>交给 Agent</button>
 
         </div>
+        <section id="questionHistory" aria-label="历史问题" hidden>
+          <div class="question-filters">
+            <div class="field"><i data-icon="search"></i><input type="search" id="historyQuery" aria-label="搜索历史问题" placeholder="搜索问题、回答、原文、路径或提交"></div>
+            <select id="historyScope" aria-label="问题范围">
+              <option value="repo">本仓库</option>
+              <option value="commit">当前提交</option>
+            </select>
+            <select id="historySource" aria-label="提问位置">
+              <option value="">全部来源</option>
+              <option value="summary">AI 摘要</option>
+              <option value="description">修改说明</option>
+              <option value="code">代码</option>
+            </select>
+            <select id="historyStatus" aria-label="问题状态">
+              <option value="">全部状态</option>
+              <option value="waiting">待解答</option>
+              <option value="understood">已理解</option>
+              <option value="rewritten">已改写</option>
+              <option value="archived">手动归档</option>
+            </select>
+          </div>
+          <div class="question-totals">
+            <span id="historyCount" role="status"></span>
+            <button class="link" id="historyReset" hidden>重置筛选</button>
+          </div>
+          <div id="historyRecords" tabindex="0"></div>
+        </section>
         <div id="reportBar">
             <span id="reportCount" hidden></span>
             <select id="reportNames" aria-label="切换报告" hidden></select>
+            <div id="reportEdition" role="group" aria-label="文章版本" hidden>
+              <button id="showOriginal" aria-pressed="true">原文</button>
+              <button id="showPolished" aria-pressed="false">AI 润色稿</button>
+            </div>
             <span id="reportState" role="status"></span>
             <button id="questions" class="link" hidden title="选中报告中的文字，记下没读懂的地方">阅读疑问 <span id="questionCount">0</span></button>
             <details id="reportMenu">
@@ -184,8 +216,28 @@
   </dialog>
   <div id="textActions" hidden>
     <button id="addQuestion">＋ 添加疑问</button>
-    <button id="editSelection" hidden>编辑这段</button>
   </div>
+  <dialog id="historyAnalysis" aria-labelledby="analysisTitle">
+    <h2 id="analysisTitle">分析提示词<button class="icon" data-close aria-label="关闭"><i data-icon="close"></i></button></h2>
+    <p id="analysisNote"></p>
+    <label><input id="includeQuotes" type="checkbox">附上选中的原文（可能含代码，每条最多 500 字）</label>
+    <textarea id="analysisText" readonly aria-label="提示词分析任务" spellcheck="false"></textarea>
+    <div class="buttons"><span id="analysisStatus" role="status"></span><button class="primary" id="copyAnalysis"><i data-icon="copy"></i>复制分析任务</button></div>
+  </dialog>
+  <dialog id="answerEditor" aria-labelledby="answerTitle">
+    <form id="answerForm">
+      <h2 id="answerTitle">添加回答</h2>
+      <p id="answerQuestion"></p>
+      <label for="answerInput">详细回答</label>
+      <textarea id="answerInput" rows="10" autofocus aria-describedby="answerHint" placeholder="输入或粘贴这条问题的解答，保留段落和换行。"></textarea>
+      <p id="answerHint">仅保存在本浏览器，不改变问题状态，也不会随任务一起复制。</p>
+      <div id="answerError" role="alert"></div>
+      <div class="buttons">
+        <button class="secondary" type="button" data-close>取消</button>
+        <button class="primary" id="saveAnswer">保存回答</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="questionEditor" aria-labelledby="questionEditTitle">
     <form id="questionForm">
       <h2 id="questionEditTitle">添加疑问</h2>
@@ -205,28 +257,12 @@
     <div id="questionCards"></div>
     <div class="question-footer">
       <div id="questionStatus" role="status"></div>
-      <p>勾选「我已理解」后可交给 Agent 改写。写回成功的疑问会自动移除，跳过的继续保留。</p>
+      <p>勾选「我已理解」后可交给 Agent 改写。写回成功后自动归入「历史问题」，跳过的继续保留。</p>
       <div class="question-actions">
         <button class="primary" id="askQuestions">复制解答任务</button>
         <button class="secondary" id="rewriteQuestions">复制改写任务</button>
       </div>
-      <button class="link" id="clearUnderstood" hidden>清理已理解的疑问</button>
-    </div>
-  </dialog>
-  <dialog id="pageEditor" aria-labelledby="editorTitle">
-    <h2 id="editorTitle">编辑修改说明</h2>
-    <p>只在本浏览器保存。可以删去多余的句子、补例子或清空整段。原报告和源码依据保留。</p>
-    <div class="edit-tools">
-      <button class="link" id="changedOnly" aria-pressed="false">只看改动</button>
-      <span id="editCount" role="status"></span>
-      <button class="link" id="copyEdits" title="复制本报告中你亲手修改的原文和改后文字，便于以后优化提示词">复制手改对照</button>
-      <button class="link" id="restorePage">恢复本页原文</button>
-    </div>
-    <div id="editFields"></div>
-    <div class="edit-tools edit-footer">
-      <button id="adaptPages" class="link">按我的改法调整未读文件</button>
-      <button id="cancelEdit" class="secondary">取消</button>
-      <button id="savePage" class="primary">保存我的版本</button>
+      <button class="link" id="clearUnderstood" hidden>归档已理解的疑问</button>
     </div>
   </dialog>
   <dialog id="readingDefaults" aria-labelledby="defaultTitle">

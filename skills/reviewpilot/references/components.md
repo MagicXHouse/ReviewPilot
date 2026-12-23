@@ -39,4 +39,4 @@ overview 每个结论最多 260 字。brief 引用的结论最多 180 字，必�
 
 继承草稿保留工具产生的 revision 来源、版本和计数。updates 每项包含 page 和 claim。新摘要的 page 填 summary，claim 引用新证据。若旧行号内容改变而位置仍正确，用 revision.confirmed 写 ref 和 reason 说明重新核实的依据。不要自动确认。
 
-旧报告可以保留原有 pages、readingPath、background、章节块和评级。页面按旧有概述和方案显示，精读统一呈现实际 Git 差异。升级时保留旧 ID 和引用，新增 overview、brief 并补齐每个文件的 description。个人版的未读改写只能修改指定文件说明。
+旧报告可以保留原有 pages、readingPath、background、章节块和评级。页面按旧有概述和方案显示，精读统一呈现实际 Git 差异。升级时保留旧 ID 和引用，新增 overview、brief 并补齐每个文件的 description。

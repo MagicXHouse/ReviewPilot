@@ -2,6 +2,7 @@
 
 const $ = id => document.getElementById(id);
 const icons = {
+  clock:"M3 12a9 9 0 1 0 2-5.7L2 9m0-5v5h5m5-2v5l4 2",
   book:"M12 6Q7 3 2 5V19Q7 17 12 20Q17 17 22 19V5Q17 3 12 6V20",
   settings:"M10 3h4l1 2 2 1 2-.5 2 3.5-1.5 2v2L21 15l-2 3.5-2-.5-2 1-1 2h-4l-1-2-2-1-2 .5L3 15l1.5-2v-2L3 9l2-3.5L7 6l2-1z M15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0",
   folder:"M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M3 10h18",

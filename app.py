@@ -8,6 +8,7 @@ import sys
 import webbrowser
 
 import deepseek
+import evaluation
 import inheritance
 import preferences
 import report
@@ -17,6 +18,8 @@ WEB = Path(__file__).resolve().parent / "web"
 ASSETS = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
           "/style.css": ("style.css", "text/css"), "/reader.css": ("reader.css", "text/css"),
           "/preferences.js": ("preferences.js", "text/javascript"),
+          "/optimization.js": ("optimization.js", "text/javascript"),
+          "/optimization.css": ("optimization.css", "text/css"),
           "/appendices.js": ("appendices.js", "text/javascript"),
           "/appendices.css": ("appendices.css", "text/css"),
           "/reader.js": ("reader.js", "text/javascript"),
@@ -63,6 +66,8 @@ def handle(route, data, initial):
 
     if route == "/api/config":
         return dict(repo=initial, **preferences.status())
+    if route.startswith("/api/optimization/"):
+        return evaluation.handle(route.removeprefix("/api/optimization/"), data)
     if route == "/api/settings/save":
         return preferences.save(field("key"), field("model"))
     if route == "/api/settings/clear":
@@ -149,7 +154,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403, {"error": "仅允许本机页面访问。"})
         try:
             size = int(self.headers.get("Content-Length", "0"))
-            if not 0 < size <= 65536:
+            limit = 256_000 if self.path.startswith("/api/optimization/") else 65536
+            if not 0 < size <= limit:
                 raise ValueError
             data = json.loads(self.rfile.read(size))
             if not isinstance(data, dict):

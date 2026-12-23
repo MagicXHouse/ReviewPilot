@@ -36,10 +36,14 @@ SIDE = one("base", "head")
 TABLE = obj(columns=many(text(160)), rows=many(many(prose())))
 FLOW_NODE = dict(label=text(160), **{"detail?": prose()})
 FLOW = many(obj(**FLOW_NODE, **{"branches?": many(obj(**FLOW_NODE), 2)}), 2)
+LINKS = many(obj(claim=ID, label=text(160)))
+RELATED = many(obj(ref=ID, why=prose()))
 # A figure shares the claim's evidence, version and selection anchor.
 CLAIM = obj(id=ID, kind=one("fact", "derivation", "inference", "open"),
             text=prose(), refs=many(ID, 0, 32), **{"materials?": many(text(700)),
-            "table?": TABLE, "flow?": FLOW, "appendices?": many(ID)})
+            "table?": TABLE, "flow?": FLOW, "appendices?": many(ID),
+            "links?": LINKS, "related?": RELATED,
+            "searches?": many(obj(scope=prose(), query=prose(), result=prose()))})
 APPENDIX = obj(id=ID, category=text(80), title=text(160), claims=many(ID))
 SOURCE = obj(id=ID, side=SIDE, path=text(700),
              lines=many(dict(type="integer", minimum=1), 2, 2),
@@ -80,19 +84,23 @@ PAGE = obj(id=ID, title=text(100), question=text(350),
            kind=one("overview", "architecture", "guide", "risk", "detail"),
            blocks=many(dict(anyOf=SHAPES), 1, 8), **{"handoff?": text(160), "design?": DESIGN,
                                                     "context?": CONTEXT, "primer?": PRIMER})
-FILE_REVIEW = obj(path=text(700), **{"description?": prose(), "appendices?": many(ID),
+FILE_REVIEW = obj(path=text(700), **{"description?": prose(), "appendices?": many(ID), "links?": LINKS,
                   "priority?": one("high", "medium", "low"), "reason?": prose()})
-OVERVIEW = obj(background=ID, knowledge=many(ID, 0), interfaces=ID, impact=ID, verification=ID)
+OVERVIEW = obj(background=ID, knowledge=many(ID, 0), interfaces=ID, impact=ID, **{"verification?": ID})
 READING_STEP = obj(pages=many(ID, 1, 80), bridge=text(160))
 EXAMPLE = obj(input=prose(), claim=ID, **{"label?": text(160), "source?": text(700)})
+FOCUS = obj(title=text(160), claim=ID, **{"suggestion?": prose(), "decision?": prose()})
 BRIEF = obj(
     plan=many(obj(label=text(160), claim=ID), 0),
-    decisions=many(obj(question=prose(), claim=ID, suggestion=prose(), **{"page?": ID}), 0),
+    **{"decisions?": many(obj(question=prose(), claim=ID, suggestion=prose(), **{"page?": ID}), 0),
+       "focus?": many(FOCUS, 0)},
     **{"examples?": many(EXAMPLE, 0), "example?": EXAMPLE})
 # Keep the old single example readable without changing published report bytes or draft structure.
 BRIEF["oneOf"] = [{"required": ["examples"]}, {"required": ["example"]}]
+BRIEF["allOf"] = [{"oneOf": [{"required": ["decisions"]}, {"required": ["focus"]}]}]
 REPORT_STYLES = ("通俗直白", "专业简洁", "严谨学术")
 REPORT = obj(type=one("report"), title=text(160), lead=many(ID, 1, 10),
+             **{"generation?": obj(prompt=SHA, model=text(128))},
              claims=many(CLAIM, 1, 640), pages=many(PAGE, 0, 80),
              **{"style?": one(*REPORT_STYLES), "background?": BACKGROUND, "glossary?": many(TERM, 1, 80), "revision?": REVISION},
              **{"fileReviews?": many(FILE_REVIEW, 0, 5000), "readingPath?": many(READING_STEP, 1, 6),
@@ -132,8 +140,8 @@ def shape(value, spec, path="$"):
     if kind == "object" and "properties" in spec:
         for key in spec["required"]:
             require(key in value, f"{path} 缺少 {key}。")
-        if "oneOf" in spec:
-            keys = [option["required"][0] for option in spec["oneOf"]]
+        for group in ([spec] if "oneOf" in spec else []) + spec.get("allOf", []):
+            keys = [option["required"][0] for option in group["oneOf"]]
             require(sum(key in value for key in keys) == 1,
                     f"{path} 需要且只能使用 {' 或 '.join(keys)} 之一。")
         for key, item in value.items():
@@ -164,6 +172,22 @@ def require_file_priorities(reviews, paths):
     """Complete reports cover the Git inventory. Older reports can still be read."""
     missing = set(paths) - {item["path"] for item in reviews if item.get("priority")}
     require(not missing, "以下文件缺少阅读优先级 priority 和理由 reason " + "、".join(sorted(missing)[:8]))
+
+
+def summary_claims(report):
+    overview, brief = report.get("overview"), report.get("brief")
+    if overview:
+        yield report["lead"][0]
+        yield overview["background"]
+        yield from overview["knowledge"]
+        for field in ("interfaces", "impact", "verification"):
+            if field in overview:
+                yield overview[field]
+    else:
+        yield from report["lead"]
+    if brief:
+        for row in [*brief["plan"], *brief_examples(brief), *brief.get("focus", []), *brief.get("decisions", [])]:
+            yield row["claim"]
 
 
 def validate(data):
@@ -215,6 +239,9 @@ def validate(data):
     for cid, c in claims.items():
         for ref in c["refs"]:
             source(ref, cid)
+        related = [item["ref"] for item in c.get("related", [])]
+        require(len(set(related)) == len(related) and set(related) <= set(c["refs"]),
+                f"{cid}.related 必须使用本结论的 refs 且不能重复。")
         if "table" in c:
             table = c["table"]
             require(all(len(row) == len(table["columns"]) for row in table["rows"]),
@@ -242,16 +269,29 @@ def validate(data):
     for ref in report["lead"]:
         claim(ref, "lead")
     if overview:
-        for ref in [overview["background"], *overview["knowledge"], overview["interfaces"],
-                    overview["impact"], overview["verification"]]:
+        require("verification" in overview or "focus" in report["brief"], "旧版 overview 需要 verification。")
+        for ref in [overview["background"], *overview["knowledge"], overview["interfaces"], overview["impact"]]:
             claim(ref, "overview")
+        if "verification" in overview:
+            claim(overview["verification"], "overview")
     if "brief" in report:
         brief = report["brief"]
-        for item in [*brief["plan"], *brief_examples(brief), *brief["decisions"]]:
+        for item in [*brief["plan"], *brief_examples(brief), *brief.get("decisions", []), *brief.get("focus", [])]:
             ref = item["claim"]
             claim(ref, "brief")
             require(claims[ref]["kind"] != "open", f"brief 引用的 {ref} 需有依据。")
             require("page" not in item or item["page"] in pages, "brief 的查证入口应指向现有章节。")
+        for item in brief.get("focus", []):
+            require("decision" not in item or "suggestion" in item, "brief.focus 提出取舍时需要给出建议和代价。")
+    visible = list(summary_claims(report))
+    if "focus" in report.get("brief", {}):
+        require(overview and len(report["lead"]) == 1, "brief.focus 需要 overview 和单条 lead。")
+        homes = visible + [cid for a in appendices.values() for cid in a["claims"]]
+        require(len(homes) == len(set(homes)), "每个结论只展开一次，其他位置请使用 links 或 appendices。")
+    for owner in [*claims.values(), *report.get("fileReviews", [])]:
+        targets = [link["claim"] for link in owner.get("links", [])]
+        require(len(set(targets)) == len(targets) and owner.get("id") not in targets
+                and all(visible.count(cid) == 1 for cid in targets), "links 只能跳到唯一的其他正文结论，不能重复。")
     if "background" in report:
         require(claims[report["lead"][0]]["kind"] != "open", "背景后应给出有依据的概述。")
     if "revision" in report:

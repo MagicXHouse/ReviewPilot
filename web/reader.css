@@ -66,6 +66,20 @@
 .summary-content p,.summary-content h4,.term-definition p,#sourceContext p { white-space:pre-line; text-wrap:pretty }
 .brief-text>.link,.brief-decision p>.link { font-size:12px; margin-left:8px; color:#536b9b }
 .brief-plan { display:grid; gap:7px }
+.summary-links { display:flex; flex-wrap:wrap; gap:6px 16px; margin-top:5px }
+.return-link { display:block; margin-bottom:5px }
+.focus-item { border-left:3px solid #e0ac48; padding:0 0 0 16px; margin:14px 0 22px }
+.focus-item h4 { font-size:16px; color:#744908; margin:0 0 5px }
+.focus-item .focus-choice { margin-top:8px }
+.focus-choice b { margin-right:10px; color:#865616; font-size:14px }
+.related-code { color:var(--muted); font-size:13px; margin:8px 0 }
+.related-code summary { cursor:pointer; width:fit-content; color:#415579; font-weight:550 }
+.related-code>div { border-top:1px solid var(--line); margin:6px 0; padding:6px 0 }
+.related-code>div span { margin-right:10px; background:#eff2f6; padding:2px 6px; border-radius:4px; font-size:12px }
+.related-code>div .in-diff { background:var(--pale); color:#395eab }
+.related-code .link,.summary-links .link { white-space:normal; text-align:left; overflow-wrap:anywhere; max-width:100% }
+.related-code .link { font:13px/1.6 var(--mono) }
+.summary-content .related-code p,.related-code p { font-size:13px; white-space:pre-wrap; line-height:1.7; margin:3px 0 }
 .brief-plan>div { display:grid; grid-template-columns:minmax(5em,7em) minmax(0,1fr); gap:12px }
 .brief-plan b { color:#344d79; font-weight:600 }
 .brief-example,.brief-decision { margin-top:12px; border-radius:8px; padding:12px 16px }

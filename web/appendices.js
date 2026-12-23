@@ -156,5 +156,8 @@ function createAppendices({button,definition,briefText,annotate,hideTerm,showQue
   document.addEventListener("keydown",e=>{
     if (e.key==="Escape" && !layer.hidden && !document.querySelector("dialog[open]")) close();
   });
-  return {open,close,bind,links};
+  function position() {
+    return page && {key:page,scroll:content.scrollTop};
+  }
+  return {open,close,bind,links,position};
 }

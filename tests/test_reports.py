@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 import app
+import evaluation
 import inheritance
 import protocol
 import report
@@ -21,6 +22,29 @@ def sample():
 
 
 class ContractTests(unittest.TestCase):
+    def test_focus_rejects_orphans_and_duplicate_homes(self):
+        doc = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+        for field, value, error in (
+                ("links", [{"claim": "cases", "label": "附录"}], "links"),
+                ("links", [{"claim": "limit", "label": "自身"}], "links"),
+                ("related", [{"ref": "old", "why": "不属于本结论"}], "related")):
+            bad = copy.deepcopy(doc)
+            next(c for c in bad["report"]["claims"] if c["id"] == "limit")[field] = value
+            with self.assertRaisesRegex(ReviewError, error):
+                protocol.validate(bad)
+        body = doc["report"]
+        body["appendices"][0]["claims"].append("limit")
+        with self.assertRaisesRegex(ReviewError, "只展开一次"):
+            protocol.validate(doc)
+        body["appendices"][0]["claims"].pop()
+        focus = body["brief"]["focus"][0]
+        previous = report.polish_structure(json.dumps(doc), "summary")
+        focus.update(title="边界条件", decision="是否保留两种优惠？")
+        self.assertEqual(previous, report.polish_structure(json.dumps(doc), "summary"))
+        focus.pop("suggestion")
+        with self.assertRaisesRegex(ReviewError, "建议"):
+            protocol.validate(doc)
+
     def test_example_and_cli_schema(self):
         protocol.validate(sample())
         protocol.validate(json.loads(EXAMPLE.read_text(encoding="utf-8")))
@@ -117,6 +141,13 @@ class ContractTests(unittest.TestCase):
         for claim in body["claims"]:
             claim.update(text=prose, materials=["示例方案.md · 适用范围"])
         brief["plan"] = [dict(label="步骤"+str(i), claim=c["id"]) for i,c in enumerate(body["claims"])]
+        # Legacy summaries could display a claim in several places.
+        brief["decisions"] = [dict(claim=brief.pop("focus")[0]["claim"])]
+        body["overview"]["verification"] = body["lead"][0]
+        for file in body["fileReviews"]:
+            file.pop("links", None)
+        for claim in body["claims"]:
+            claim.pop("links", None)
         brief["examples"][1].update(input=prose, source="外部样例 · 第 2 节")
         brief["decisions"][0].update(question=prose, suggestion=prose)
         body["fileReviews"][0].update(description=prose)
@@ -143,7 +174,7 @@ class ContractTests(unittest.TestCase):
         del brief["example"]
         with self.assertRaisesRegex(ReviewError, "examples"):
             protocol.validate(doc)
-        brief.update(plan=[], examples=[], decisions=[])
+        brief.update(plan=[], examples=[])
         protocol.validate(doc)
         brief["examples"] = examples
         second = examples[1]
@@ -288,6 +319,88 @@ class ReaderTests(unittest.TestCase):
 
     def read(self):
         return app.handle("/api/guide", dict(path=str(self.repo), sha=self.sha, name="main"), "")
+
+    def test_manual_evaluation_separates_generation_grading_and_adoption(self):
+        def call(action, state=None, **fields):
+            return app.handle("/api/optimization/" + action,
+                              dict(path=str(self.repo), revision=(state or {}).get("revision"), **fields), "")
+
+        initial = call("read")
+        self.assertFalse(evaluation.directory(self.repo).exists())
+        state = call("save", initial, head=self.sha, question="题目123", answer="秘密答案456")
+        qid = state["bank"][0]["id"]
+        with self.assertRaisesRegex(ReviewError, "已变化"):
+            call("delete", initial, id=qid)
+        candidate = "用合适的例子先说明旧规则。"
+        state = call("draft", state, candidate=candidate)
+        self.assertEqual(call("active")["reader"], initial["reader"])
+        state = call("start", state, candidate=candidate, preferences="深入实现", ids=[qid])
+        rid = state["selected"]
+        state = call("save", state, id=qid, head=self.sha, question="修订题", answer="修订答案")
+        run = call("run", run=rid)
+        self.assertEqual(run["questions"][0]["question"], "题目123")
+        self.assertNotIn(candidate, run["tasks"]["A"])
+        self.assertIn(candidate, run["tasks"]["B"])
+        for task in run["tasks"].values():
+            self.assertNotIn("题目123", task)
+            self.assertNotIn("秘密答案456", task)
+        with self.assertRaisesRegex(ReviewError, "未完成"):
+            call("adopt", state, run=rid)
+        with self.assertRaisesRegex(ReviewError, "等待"):
+            call("prepare", state, run=rid)
+        path = evaluation.run_dir(self.repo, rid)
+        doc = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+        doc["snapshot"] = self.doc["snapshot"]
+        for side in ("A", "B"):
+            evaluation.save(path / side / "0.json", doc)
+        self.assertEqual(report.listing(self.repo, self.sha)["entries"], [])
+        call("prepare", state, run=rid)
+        paper = evaluation.read(path / "paper.json")
+        self.assertEqual(paper["questions"][0]["answer"], "秘密答案456")
+        result = dict(token=paper["token"], results=[])
+        def finish():
+            evaluation.save(path / "result.json", result)
+            return call("finish", state, run=rid)
+        with self.assertRaisesRegex(ReviewError, "不完整"):
+            finish()
+        good = dict(answer="可以", passed=True, reason="包含等号", quote="不存在的引文")
+        bad = dict(answer="不知道", passed=False, reason="未说明", quote="")
+        result["results"].append(dict(id=qid, A=good, B=bad))
+        with self.assertRaisesRegex(ReviewError, "引文"):
+            finish()
+        good["quote"] = doc["report"]["title"]
+        changed = copy.deepcopy(doc)
+        changed["report"]["title"] = "新标题"
+        evaluation.save(path / "B" / "0.json", changed)
+        with self.assertRaisesRegex(ReviewError, "不属于本轮"):
+            finish()
+        evaluation.save(path / "B" / "0.json", doc)
+        state = finish()
+        self.assertFalse(call("run", run=rid)["scores"][0]["B"]["passed"])
+        self.assertEqual(call("active")["reader"], initial["reader"])
+        state = call("adopt", state, run=rid)
+        self.assertEqual(call("active")["reader"], candidate)
+        state = call("restore", state, index=0)
+        self.assertEqual(call("active")["reader"], initial["reader"])
+        self.assertFalse(call("delete", state, id=qid)["bank"])
+
+    def test_evaluation_cannot_use_mutated_prompt_or_other_project(self):
+        data = dict(path=str(self.repo))
+        def act(action, **extra):
+            return app.handle("/api/optimization/"+action, {**data, **extra}, "")
+        data["revision"] = act("read")["revision"]
+        state = act("save", head=self.sha, question="测试题", answer="答案")
+        data["revision"] = state["revision"]
+        state = act("start", ids=[state["bank"][0]["id"]], candidate="更具体", preferences="默认")
+        data.update(run=state["selected"], revision=state["revision"])
+        path, run = evaluation.load_run(self.repo, data["run"])
+        run["B"] = "偷偷换掉候选"
+        evaluation.save(path / "run.json", run)
+        with self.assertRaisesRegex(ReviewError, "快照"):
+            act("adopt")
+        with self.assertRaisesRegex(ReviewError, "没有这轮"):
+            act("run", run="../other")
+        self.assertNotEqual(act("active")["reader"], run["B"])
 
     def test_summary_without_chapters_requires_bound_claims_and_complete_descriptions(self):
         doc = json.loads(EXAMPLE.read_text(encoding="utf-8"))

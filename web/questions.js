@@ -342,6 +342,7 @@ const readingQuestions = (() => {
   }
   function locate(item) {
     panel.close();
+    if (item.view==="source" && jump(item)) return;
     if (!jump(item) || !sameView(item)) return toast("当前报告中已找不到原位置，原文快照仍保留在疑问中。");
     const range = rangeFor(indexText(questionRoot(item)),item);
     if (!range) return toast("原文位置已变化，请对照疑问中的原文快照。");
@@ -455,7 +456,10 @@ const readingQuestions = (() => {
     }
     refresh();
   }
-  return {bind,show,addOverall,storageChanged};
+  function addSource(item) {
+    if (key) edit({...item,view:"source",part:"code",understood:false});
+  }
+  return {bind,show,addOverall,addSource,storageChanged};
 })();
 
 const questionSources = {overall:"整体疑问",summary:"AI 摘要",appendix:"附录与术语",description:"修改说明",code:"代码"};

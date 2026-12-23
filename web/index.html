@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/reader.css">
   <link rel="stylesheet" href="/files.css">
   <link rel="stylesheet" href="/appendices.css">
+  <link rel="stylesheet" href="/optimization.css">
   <script defer src="/app.js"></script>
   <script defer src="/questions.js"></script>
   <script defer src="/preferences.js"></script>
@@ -15,6 +16,7 @@
   <script defer src="/reader.js"></script>
   <script defer src="/lookup.js"></script>
   <script defer src="/files.js"></script>
+  <script defer src="/optimization.js"></script>
 </head>
 <body>
   <header>
@@ -29,7 +31,7 @@
     <span class="header-title">提交阅读</span>
     <button id="changeCommit" hidden><i data-icon="branch"></i>切换提交</button>
     <button id="readingPreferences">阅读偏好</button>
-    <button id="settings" class="settings" disabled><i class="dot"></i>DeepSeek<span id="connection">未配置</span><i data-icon="settings"></i></button>
+    <button id="settings" class="settings" disabled><i class="dot"></i>设置<span id="connection">未配置</span><i data-icon="settings"></i></button>
   </header>
   <div class="workspace">
     <aside>
@@ -225,7 +227,7 @@
     <div id="origin"></div>
     <div id="sourceText" tabindex="0"></div>
     <div id="sourceActions" class="source-actions"><span id="lineHint"></span>
-      <div class="lookup-tools"><button class="link" id="openDiff" hidden>精读此文件</button><button class="link" id="contextSource">代码速查</button><button id="askLines" class="link">交给 Agent</button></div>
+      <div class="lookup-tools"><button class="link" id="openDiff" hidden>精读此文件</button><button class="link" id="contextSource">代码速查</button><button id="askLines" class="link">交给 Agent</button><button id="questionLines" class="link">添加疑问</button></div>
     </div>
   </dialog>
   <dialog id="lookup" aria-labelledby="lookupTitle">
@@ -363,7 +365,9 @@
     <div class="buttons"><span id="copyNote" role="status"></span><button id="copyTask" class="primary"><i data-icon="copy"></i>复制任务</button></div>
   </dialog>
   <dialog id="prefs" aria-labelledby="prefsTitle">
-    <h2 id="prefsTitle">DeepSeek 设置<button class="icon" data-close aria-label="关闭"><i data-icon="close"></i></button></h2>
+    <h2 id="prefsTitle">设置<button class="icon" data-close aria-label="关闭"><i data-icon="close"></i></button></h2>
+    <button class="settings-entry" id="openOptimization"><span><b>提示词优化</b><small>管理考题与答案、手动评测和版本</small></span>›</button>
+    <h3>DeepSeek</h3>
     <p>DeepSeek 仅用于主动查询代码语法和背景。AI 摘要和文件说明由你的 Agent 生成。</p>
     <p id="keyNote"></p>
     <label for="key">API Key <a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noreferrer">获取密钥 ↗</a></label>
@@ -380,6 +384,21 @@
     </div>
     <small id="savedInfo"></small>
     <div class="buttons"><button class="secondary" data-close>取消</button><button id="save" class="primary" disabled>应用设置</button></div>
+  </dialog>
+  <dialog id="optimization" aria-labelledby="labTitle">
+    <h2 id="labTitle">提示词优化<button class="icon" data-close aria-label="关闭"><i data-icon="close"></i></button></h2>
+    <p id="labRepo"></p>
+    <nav id="labTabs" aria-label="提示词优化">
+      <button data-page="bank">考题与答案</button><button data-page="draft">提示词</button><button data-page="runs">手动评测</button>
+    </nav>
+    <div id="labContent"></div>
+    <div id="labStatus" role="status"></div>
+  </dialog>
+  <dialog id="labCopy" aria-labelledby="labCopyTitle">
+    <h2 id="labCopyTitle">复制任务<button class="icon" data-close aria-label="关闭"><i data-icon="close"></i></button></h2>
+    <p id="labCopyHint"></p>
+    <textarea aria-label="任务内容" id="labTask" readonly spellcheck="false"></textarea>
+    <div class="buttons"><button class="primary" id="labClipboard">复制任务</button></div>
   </dialog>
   <div id="toast" class="toast" role="status" hidden></div>
 </body>

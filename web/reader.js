@@ -84,7 +84,7 @@ function reportEditions(data, saved) {
   if (copy.brief) {
     for (const entry of copy.brief.plan) apply(entry,"label","plan/"+entry.claim+"/label");
     apply(briefExamples(copy.brief)[0],"input","example/input");
-    for (const item of copy.brief.decisions) {
+    for (const item of copy.brief.decisions || []) {
       for (const key of ["question","suggestion"]) apply(item,key,"decision/"+item.claim+"/"+key);
     }
   }
@@ -680,6 +680,15 @@ const reader = (() => {
   $("showOriginal").onclick = ()=>switchEdition(editions?.original);
   $("showPolished").onclick = ()=>switchEdition(editions?.polished);
   function jumpToQuestion(item) {
+    if (item.view==="source") {
+      const s = evidence?.get(item.blockId);
+      const lines = s && item.ranges?.[s.side]?.[0];
+      const src = s && documentData?.snippets[s.id];
+      if (!lines || !src || s.path!==item.path || item[s.side]!==documentData.snapshot[s.side] ||
+          src.start>lines[0] || src.start+src.lines.length<=lines[1]) return false;
+      showSource(s.id,{selectedLines:lines});
+      return true;
+    }
     if (editions?.polished && item.part!=="code") {
       const saved = [editions.original,editions.polished].find(v=>v.version===item.version);
       if (saved && saved!==displayed) switchEdition(saved);
@@ -721,6 +730,7 @@ const reader = (() => {
     bar.replaceChildren(el("b","修改说明"));
     if (record?.description) {
       note.append(el("p",record.description));
+      if (record.links) note.append(summaryLinks(record.links));
       if (record.appendices) note.append(appendices.links(record.appendices));
       annotate(note);
       if (record.note) note.append(el("p",record.note,"legacy-note"));
@@ -746,6 +756,47 @@ const reader = (() => {
     if (snap.compareMode === "range") section.append(el("p",
       "报告比较范围　" + snap.base.slice(0,10) + " → " + snap.head.slice(0,10) + "","range-note"));
   }
+  function summaryLinks(links) {
+    const list = el("div",undefined,"summary-links");
+    for (const link of links) list.append(button("→ "+link.label,()=>{
+      const back = view, y = $("summary").scrollTop, appendix = appendices.position();
+      if (view!=="guide") enter();
+      else if (appendix) appendices.close();
+      const target = $("summary").querySelector('[data-claim="'+link.claim+'"]');
+      if (!target) return;
+      $("summary").querySelector(".return-link")?.remove();
+      const goBack = button(appendix ? "← 返回附录" : back==="diff" ? "← 返回精读" : "← 返回原处",()=>{
+        goBack.remove();
+        if (back==="diff") enter("diff");
+        else $("summary").scrollTop = y;
+        if (appendix) appendices.open(appendix.key,appendix);
+      },"link return-link");
+      target.prepend(goBack);
+      target.scrollIntoView({block:"center"});
+      goBack.focus({preventScroll:true});
+    }));
+    return list;
+  }
+  function relatedCode(c) {
+    const panel = el("details",undefined,"related-code");
+    const sources = c.related || [];
+    panel.append(el("summary",sources.length ? "关联代码 · "+sources.length+" 处" : "查看排查范围"));
+    for (const {ref,why} of sources) {
+      const s = evidence.get(ref);
+      const changed = comparison.changes.some(f=>(s.side==="base" ? f.previous || f.path : f.path)===s.path);
+      const row = el("div");
+      const name = s.path+" · L"+s.lines.join("–")+" · "+(s.side==="head" ? "当前" : "修改前");
+      row.append(el("span",changed ? "已改动" : "未改动",changed ? "in-diff" : ""),
+        button(name,()=>showSource(ref,{focus:why,refs:sources.map(item=>item.ref),
+          whyByRef:new Map(sources.map(item=>[item.ref,item.why]))})),el("p",why));
+      panel.append(row);
+    }
+    if (c.searches) {
+      panel.append(el("strong","排查范围"));
+      for (const item of c.searches) panel.append(el("p",item.scope+" · "+item.query+"\n"+item.result));
+    }
+    return panel;
+  }
   function briefText(id, source) {
     const c = claims.get(id);
     const text = el("p",undefined,"brief-text");
@@ -759,12 +810,14 @@ const reader = (() => {
         focus:c.text,refs:c.refs,materials:source ? [...new Set([...materials,source])] : materials
       })));
     }
-    if (!c.table && !c.flow && !c.appendices) return text;
+    if (!c.table && !c.flow && !c.appendices && !c.related && !c.searches && !c.links) return text;
     const block = el("div",undefined,"claim-content");
     block.dataset.claim = id;
     block.append(text);
     if (c.table) block.append(claimTable(c.table));
     if (c.flow) block.append(claimFlow(c.flow));
+    if (c.links) block.append(summaryLinks(c.links));
+    if (c.related || c.searches) block.append(relatedCode(c));
     if (c.appendices) block.append(appendices.links(c.appendices));
     return block;
   }
@@ -788,8 +841,21 @@ const reader = (() => {
       section.append(story);
     }
   }
+  function renderFocus(section,items) {
+    if (!items?.length) return;
+    section.append(el("h3","值得关注的地方"));
+    for (const item of items) {
+      const row = el("section",undefined,"focus-item");
+      row.dataset.claim = item.claim;
+      row.append(el("h4",item.title),briefText(item.claim));
+      for (const [label,value] of [["建议",item.suggestion],["需要你决定",item.decision]]) {
+        if (value) row.append(all(el("p",undefined,"focus-choice"),[el("b",label),value]));
+      }
+      section.append(row);
+    }
+  }
   function renderDecisions(section,brief) {
-    if (!brief.decisions.length) return;
+    if (!brief.decisions?.length) return;
     section.append(el("h3","需要人决定"));
     for (const item of brief.decisions) {
       const row = el("section",undefined,"brief-decision");
@@ -804,7 +870,12 @@ const reader = (() => {
     const {lead,revision,gaps,title,overview,background,brief,note} = displayed.report;
     const section = el("div",undefined,"summary-content");
     rangeNote(section);
-    section.append(all(el("div",undefined,"brief-heading"),[el("b","修改目的")]),el("h2",title));
+    const heading = all(el("div",undefined,"brief-heading"),[el("b","修改目的")]);
+    if (brief?.focus?.length) {
+      const jump = summaryLinks([{claim:brief.focus[0].claim,label:brief.focus.length+" 项值得关注"}]);
+      heading.append(jump.firstChild);
+    }
+    section.append(heading,el("h2",title));
     if (note) section.append(el("p",note,"legacy-note"));
     section.append(briefText(lead[0]));
     if (overview) {
@@ -818,10 +889,12 @@ const reader = (() => {
       for (const id of lead.slice(1)) section.append(briefText(id));
     }
     if (brief) renderBrief(section,brief);
+    renderFocus(section,brief?.focus);
     if (overview) {
       section.append(el("h3","对外接口与影响"));
       const effects = el("div",undefined,"brief-plan");
       for (const [label,id] of [["对外接口",overview.interfaces],["影响范围",overview.impact],["验证与局限",overview.verification]]) {
+        if (!id) continue;
         const paragraph = briefText(id);
         if (!paragraph.hidden) effects.append(all(el("div"),[el("b",label),paragraph]));
       }
@@ -838,14 +911,14 @@ const reader = (() => {
       for (const gap of gaps) box.append(el("p",gap.reason+" "+gap.next));
       section.append(box);
     }
-    if (revision) section.append(revisionSummary(revision));
+    if (revision) section.append(revisionSummary(revision,section));
     section.append(button("精读 "+comparison.total+" 个变更文件 →",()=>enter("diff"),"link go-files"));
     annotate(section);
     $("summary").replaceChildren(section);
     $("summary").scrollTop = 0;
     showQuestions($("summary"),{view:"guide",location:"AI 摘要 · "+title});
   }
-  function revisionSummary(rev) {
+  function revisionSummary(rev,section) {
     const box = el("details",undefined,"revision-note");
     const summary = el("summary","从 "+rev.head.slice(0,10)+" 继承 · "+rev.files+" 个文件变化 · "+rev.affected+" 处旧引用有变化");
     summary.append(el("b","本版更新 "+rev.updates.length));
@@ -853,6 +926,10 @@ const reader = (() => {
     for (const change of rev.updates) {
       const page = change.page==="summary" ? null : displayed.report.pages.find(p=>p.id===change.page);
       const c = claims.get(change.claim);
+      if (displayed.report.brief?.focus && section.querySelector('[data-claim="'+c.id+'"]')) {
+        box.append(summaryLinks([{claim:c.id,label:"查看本版更新 · "+c.text.slice(0,30)+(c.text.length>30 ? "…" : "")}]));
+        continue;
+      }
       const item = el("p");
       item.append(claimBadge(c.kind),c.text,
         button("依据",()=>showSource(c.refs[0],{page,focus:c.text,refs:c.refs,materials:c.materials})));
@@ -879,12 +956,12 @@ const reader = (() => {
       !(range.startContainer.nodeType===Node.TEXT_NODE && row.contains(range.startContainer) &&
         range.startOffset===range.startContainer.length));
   }
-  function showSource(id, {page=null,focus="",refs=[],materials=[]} = {}) {
+  function showSource(id, {page=null,focus="",refs=[],materials=[],selectedLines,whyByRef} = {}) {
     const context = $("sourceContext");
     const question = page ? page.title+" · "+page.question : displayed.report.title;
     context.replaceChildren(el("b",question));
     for (const material of materials) context.append(el("p","辅助资料 · "+material,"material-citation"));
-    if (focus) context.append(el("p",focus));
+    if (focus) context.append(el("p",whyByRef?.get(id) || focus));
     context.scrollTop = 0;
     $("origin").hidden = $("sourceText").hidden = $("sourceActions").hidden = !id;
     if (!id) {
@@ -897,7 +974,7 @@ const reader = (() => {
       for (const delta of [-1,1]) {
         const next = refs[at+delta];
         const b = button(delta<0 ? "← 上一处" : "下一处 →",()=>{
-          showSource(next,{page,focus,refs,materials});
+          showSource(next,{page,focus,refs,materials,whyByRef});
           const buttons = context.querySelectorAll("button");
           const same = buttons[delta<0 ? 0 : 1];
           (same.disabled ? context.querySelector("button:enabled") : same).focus();
@@ -923,7 +1000,7 @@ const reader = (() => {
     };
     $("origin").textContent = (s.side==="base"?"修改前":"当前版本")+" · "+version.slice(0,10)+" · "+s.path;
     const code = $("sourceText");
-    let [a,b] = s.lines, selection = "";
+    let [a,b] = selectedLines || s.lines, selection = "";
     function highlight() {
       for (const line of code.children) {
         const n = Number(line.dataset.line);
@@ -953,12 +1030,23 @@ const reader = (() => {
     const lookupSource = kind => quick.open(kind, selection ||
       src.lines.slice(Math.min(a,b)-src.start,Math.max(a,b)-src.start+1).join("\n"),s.path);
     $("contextSource").onclick = () => lookupSource("background");
+    $("questionLines").hidden = !!displayed.backup;
+    $("questionLines").onclick = ()=>{
+      const first = Math.min(a,b), last = Math.max(a,b);
+      const snap = documentData.snapshot;
+      $("evidence").close();
+      readingQuestions.addSource({blockId:id,pageId:"source/"+id,path:s.path,
+        location:s.path+" · "+version.slice(0,10)+" · L"+first+"–"+last,
+        quote:selection || src.lines.slice(first-src.start,last-src.start+1).join("\n"),
+        version:displayed.version,head:snap.head,base:snap.base,compareMode:snap.compareMode,commitTitle:snapshot.title,
+        ranges:{[s.side]:[[first,last]]}});
+    };
     $("askLines").onclick = () => {
       $("evidence").close();
       task("source",{path:s.path,revision:version,lines:[Math.min(a,b),Math.max(a,b)],ref:id});
     };
     if (!$("evidence").open) $("evidence").showModal();
-    code.scrollTo(0,0);
+    code.scrollTo(0,Math.max(0,code.children[a-src.start]?.offsetTop-code.offsetTop-52));
   }
   let diffFocus;
   $("code").onmouseup = () => {
@@ -1044,7 +1132,7 @@ const reader = (() => {
   }
   async function loadPrompts() {
     try {
-      if (!prompts) prompts = await (await fetch("/tasks.json",{cache:"no-store"})).json();
+      prompts = await (await fetch("/tasks.json",{cache:"no-store"})).json();
       return true;
     } catch {
       toast("任务模板加载失败，请检查 web/tasks.json 的格式。");
@@ -1057,6 +1145,14 @@ const reader = (() => {
     const target = snapshot;
     const selectedReport = documentData;
     if (!await loadPrompts()) return;
+    let promptVersion;
+    if (["create","inherit","upgrade","polish"].includes(intent) && !questions) {
+      try {
+        const active = await api("optimization/active",{path:repo.path});
+        prompts.create.reader = active.reader;
+        promptVersion = active.version;
+      } catch (error) { return toast(error.message); }
+    }
     if (target !== snapshot) return;
     if (selectedReport !== documentData) return toast("报告已更新，请重新打开任务。");
     const inheriting = intent==="inherit";
@@ -1122,6 +1218,9 @@ const reader = (() => {
         ...writingInstructions(prompts,kind,questions),
         ...materialInstructions(polishing ? [] : [...materials.values()],prompts,kind)
       ];
+      if (promptVersion && ["create","inherit","upgrade"].includes(kind)) {
+        instruction.push("report.generation 填 "+quote({prompt:promptVersion,model:"填写本次模型名，未知填未知"})+"。");
+      }
       if (polishing) {
         if (scope.value!=="files") instruction.push(prompts.polish.summary);
         if (scope.value!=="summary") instruction.push(prompts.polish.files);

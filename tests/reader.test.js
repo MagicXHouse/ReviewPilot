@@ -14,6 +14,17 @@ vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../web/appendices.js"),"
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../web/reader.js"),"utf8"),context);
 const {chapterStatus,indexTerms} = context;
 
+test("source questions retain the exact version and side even outside the diff",()=>{
+  const item={number:3,view:"source",part:"code",pageId:"source/caller",blockId:"caller",
+    path:"src/old.ts",base:"prev",head:"next",ranges:{base:[[8,10]]},quote:"return value;",
+    understood:false,version:"one",question:"还有哪些入口？"};
+  const [copy]=context.questionBatch([item],false,"two");
+  assert.equal(copy.blockId,"caller");
+  assert.equal(copy.base,"prev");
+  assert.equal(copy.ranges.base[0][0],8);
+  assert.equal(copy.reportChanged,true);
+});
+
 test("question anchors retain their original selection and reject stale or ambiguous matches",()=>{
   const text = "第一次读到  满额优惠  和第二次满额优惠";
   const start = text.indexOf("  ");
@@ -126,7 +137,8 @@ test("multiple examples retain their order and legacy edits cannot affect a seco
 test("new reports use a standalone summary and per-file notes, not hidden chapters",()=>{
   const prompts = JSON.parse(fs.readFileSync(path.join(__dirname,"../web/tasks.json"),"utf8"));
   assert.ok(!prompts.audit);
-  for (const field of ["report.lead[0]","report.overview","interfaces","impact","verification","report.brief","examples","decisions"]) {
+  for (const field of ["report.lead[0]","report.overview","interfaces","impact","report.brief","examples",
+    "focus","links","related","searches"]) {
     assert.ok(prompts.create.brief.includes(field));
   }
   assert.match(prompts.create.detail,/description/);

@@ -20,15 +20,23 @@
 | overview.knowledge | 必要概念的结论 ID 数组 |
 | overview.interfaces | 公共接口或兼容性变化的结论 ID |
 | overview.impact | 影响范围的结论 ID |
-| overview.verification | 验证程度或限制的结论 ID |
+| generation | 页面指定时按任务填 prompt 版本与 model，未知模型写“未知”。不记录私人偏好 |
 | brief.plan | 方案数组。每项填 label（小标题）和 claim（结论 ID） |
 | brief.examples | 场景数组。每项含 input（人物、操作和条件）和 claim（对照结果的结论 ID）。可选 label 区分场景，source 在「依据」中列出外部出处 |
-| brief.decisions | 需要人把关的取舍数组。每项含 question、claim（指向影响）和 suggestion |
+| brief.focus | 值得关注的事情。每项含 title 与 claim，建议可填 suggestion。需要人决定时再填 decision 和含代价的 suggestion |
 | gaps | 数组。每项填 target、reason、next。target 为 root 或结论 ID，概括缺失证据与补证步骤 |
 | pages | 新报告固定填空数组 |
 | fileReviews | 与本次 Git 变更文件一一对应，详见下文 |
 
-正文可在 JSON 字符串中用 `\n\n` 分段。按实际需要组织方案、场景和取舍。plan、examples、decisions 中没有适用内容的数组填 `[]`，避免虚构做法或例子。brief 中每项的结论必须有依据。旧版单个 `brief.example` 对象仍可使用，不能与 `brief.examples` 同时出现。仅润色时沿用原结构，保留每个场景和出处。可选 glossary 为词条数组，每个词条包含 term、definition，可加 example 和 aliases。术语会在摘要里标注。
+正文可在 JSON 字符串中用 `\n\n` 分段。plan、examples、focus 没有适用内容填 `[]`。brief 中每项的结论必须有依据。旧版 decisions 和 overview.verification 仍可读，decisions 与 focus 不可同时出现。旧版单个 brief.example 不能与 examples 同时出现。仅润色时保留结构、场景和出处。可选 glossary 为词条数组，每个词条包含 term、definition，可加 example 和 aliases。
+
+## 判断与关联代码
+
+新版 lead 仅一个 ID。正文和附录不能重复展开同一结论。跨位置引用按需填写以下字段。
+
+- claim 或 fileReviews 项可填 `"links":[{"label":"查看严格满额的影响","claim":"limit"}]`，目标是唯一展示的其他正文结论。附录仍用 appendices。
+- claim 可填 `"related":[{"ref":"new","why":"这里决定门槛是否包含等号。"}]`。ref 必须来自本条 refs。按理解顺序列出直接影响判断的变更和未改源码，改动状态由阅读器按 Git 清单判断。
+- claim 可填 `"searches":[{"scope":"head 结账模块","query":"discount","result":"查到一个结算入口，未核实运营配置。"}]`。填实际检索记录，不填可执行命令或整份输出。
 
 ## 附录、术语和图表
 

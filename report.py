@@ -13,7 +13,8 @@ import subprocess
 import tempfile
 import time
 
-from protocol import REPORT_STYLES, SCHEMA, brief_examples, require, require_file_priorities, validate
+from protocol import (REPORT_STYLES, SCHEMA, brief_examples, require, require_file_priorities,
+                      summary_claims, validate)
 from repository import (RAW_LIMIT, SECRET_PATH, ReviewError, changes, git, git_process,
                         repository, resolve)
 
@@ -363,15 +364,9 @@ def polish_structure(raw, scope):
     if scope in ("summary", "all"):
         body.pop("style", None)
         body.pop("title")
-        ids = set(body["lead"][:1])
-        overview = body.get("overview")
-        if overview:
-            ids.update(overview["knowledge"])
-            ids.update(overview[key] for key in ("background", "interfaces", "impact", "verification"))
-        else:
-            ids.update(body["lead"])
-            if "background" in body:
-                body["background"].pop("scenario")
+        ids = set(summary_claims(body))
+        if "overview" not in body and "background" in body:
+            body["background"].pop("scenario")
         for appendix in body.get("appendices", []):
             ids.update(appendix["claims"])
         for term in body.get("glossary", []):
@@ -387,7 +382,11 @@ def polish_structure(raw, scope):
                 if "label" in item:
                     item["label"] = ""
                 ids.add(item["claim"])
-            for item in brief["decisions"]:
+            for item in brief.get("focus", []):
+                for key in ("title", "suggestion", "decision"):
+                    if key in item:
+                        item[key] = ""
+            for item in brief.get("decisions", []):
                 item.pop("question")
                 item.pop("suggestion")
                 ids.add(item["claim"])

@@ -13,6 +13,7 @@
 | report 下的字段 | 写法 |
 | --- | --- |
 | type、title | type 固定 report，title 用一句话概括主要变化 |
+| style | 摘要表达风格，取通俗直白、专业简洁、严谨学术之一。旧报告可省略。仅润色文件说明时保持不变 |
 | lead | 结论 ID 数组。第一条是单段修改目的，有依据，最多 260 字 |
 | overview.background | 业务背景的结论 ID |
 | overview.knowledge | 0 至 4 个前置概念的结论 ID |

@@ -27,6 +27,7 @@
   ],
   "report": {
     "type": "report",
+    "style": "通俗直白",
     "title": "满额优惠包含门槛金额",
     "fileReviews": [
       {

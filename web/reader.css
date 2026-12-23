@@ -1,5 +1,7 @@
 #changeCommit { color:#42587c; font-size:13px; margin-left:auto; gap:6px }
-#changeCommit:not([hidden]) + #settings { margin-left:0 }
+#readingPreferences { color:#42587c; font-size:13px; margin-left:auto }
+#changeCommit:not([hidden]) + #readingPreferences,#settings { margin-left:0 }
+#readingPreferences:hover { color:var(--blue) }
 #mission { margin-bottom:7px }
 .reading .scope { display:none }
 .reading #intro { padding:18px 0 5px }
@@ -34,9 +36,14 @@
 .revision-note .link { margin:0 9px 0 0; font-weight:550 }
 .revision-note p .link:last-child { margin-left:5px }
 .revision-note p { margin:8px 0; padding-top:7px; border-top:1px solid #d2e6e1 }
-#upgrade { font-weight:600; padding:4px 8px; background:#edf3ff }
 #upgradeHint { color:#365284; background:#f1f5ff; line-height:1.65; padding:10px 12px; border-radius:8px; overflow-wrap:anywhere }
-#task #intent { max-width:100%; width:100%; font-size:14px }
+#task #intent { max-width:100%; width:100%; height:36px; font-size:14px }
+.task-options { display:flex; flex-wrap:wrap; gap:10px 18px }
+.task-options > div { flex:1 1 220px }
+.task-options label { margin-top:0 }
+#task p { margin:10px 0; line-height:1.55 }
+#task #upgradeHint { padding:7px 12px }
+#task #taskFields textarea { padding:7px 10px }
 .term { display:inline; white-space:normal; font:inherit; color:#2754b2; text-decoration:underline dotted #7898df; text-underline-offset:4px; cursor:help; border-radius:2px }
 .term:is(:hover,:focus-visible) { background:#e8f0ff; color:#1642ae }
 #termTip { position:fixed; z-index:20; width:min(350px,calc(100vw - 24px)); max-height:45dvh; overflow:auto; background:white; padding:14px 17px; border:1px solid #c6d6f4; border-radius:11px; box-shadow:0 8px 28px #213f7329 }
@@ -85,7 +92,30 @@
 .badge.inference,.badge.open { background:#fff0ce; color:#985410 }
 .badge.derivation { background:#eaeefe; color:#3a58bb }
 #sourceText { font:13px/1.75 var(--mono); color:#dbe6fa; background:#17243a; border-radius:8px; margin:10px 0; overflow:auto; tab-size:4 }
-#task { width:min(760px,95vw); max-height:92dvh; overflow:auto }
+#task,#readingDefaults { width:min(730px,95vw); max-height:92dvh; overflow:auto }
+#readingDefaults { width:min(650px,95vw) }
+#resetPreferences { margin-right:auto }
+#taskPreferences,#taskPreview { margin-top:14px }
+#taskPreferences { padding:12px 15px; border:1px solid var(--line); border-radius:10px; background:#f8faff }
+#task summary { cursor:pointer; color:#324d80; font-weight:550; font-size:14px }
+#taskProfile,.preference-note { color:var(--muted); font-size:12px; font-weight:400 }
+#taskProfile { margin-left:12px }
+#taskPreferences[open] #taskProfile { display:none }
+.preference-note { display:flex; justify-content:space-between; gap:6px; margin-top:8px }
+.preference-note button { font-size:12px }
+.preferences { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px 18px }
+#taskFields { margin-top:12px }
+.preferences label,.preferences legend { margin:0 0 5px; font-size:13px; color:#394e70; font-weight:550 }
+.preferences select,#polishScope { font:inherit; height:36px; color:var(--ink) }
+.preferences fieldset,.preferences > :last-child { grid-column:1/-1; min-width:0 }
+.preferences fieldset { border:0; padding:0; margin:0; display:flex; flex-wrap:wrap; gap:6px }
+.preferences fieldset label { display:inline-flex; align-items:center; gap:4px; margin:0; padding:5px 9px; cursor:pointer;
+  background:white; border:1px solid #dce3ef; border-radius:7px; font-weight:400 }
+.preferences fieldset label:has(:checked) { color:#224dbd; background:#edf3ff; border-color:#b4c9fa }
+.preferences input[type=checkbox] { width:13px; height:13px; margin:0; padding:0; accent-color:var(--blue) }
+.preferences input[type=checkbox]:focus-visible { outline:2px solid #7190f7 }
+.preferences textarea { display:block }
+#taskPreview textarea { margin-top:8px }
 #materials { margin-top:16px; border-block:1px solid var(--line); padding:12px 0; font-size:13px }
 .material-bar,#materialForm,#materialList li { display:flex; align-items:center; gap:10px }
 .material-bar { flex-wrap:wrap }
@@ -100,9 +130,9 @@
 #materialList code { flex:1; font:12px/1.6 var(--mono); overflow-wrap:anywhere }
 #materialNote { margin-top:6px }
 #materialNote.error { color:#ba372d }
-#task .buttons { position:sticky; bottom:-24px; background:#fff; padding:12px 0 18px; margin:0 0 -18px }
+#task .buttons { position:sticky; z-index:1; bottom:-24px; background:#fff; padding:12px 0 18px; margin:0 0 -18px }
 #intent { font-size:14px; max-width:100% }
-#task textarea { width:100%; padding:10px; font:inherit; line-height:1.55; resize:vertical; border:1px solid #d5dfed; border-radius:7px }
+#task textarea,#readingDefaults textarea { width:100%; padding:10px; font:inherit; line-height:1.55; resize:vertical; border:1px solid #d5dfed; border-radius:7px }
 #task #brief { display:block; font:13px/1.6 var(--mono); color:#334666; background:#f6f8fc; word-break:break-word; height:clamp(110px,21dvh,210px) }
 #copyNote { margin-right:auto; color:#147254; font-size:13px }
 #evidence { width:min(1060px,94vw) }
@@ -186,7 +216,10 @@
   #mission { font-size:12px; min-height:32px; margin:0 }
   #reportBar { padding:7px 0 }
   #paper,#summary { padding:0; scrollbar-gutter:auto }
-  #reportBar select { max-width:35% }
+  #reportBar select { max-width:66% }
+  #taskProfile { display:block; margin:6px 0 0 12px }
+  .preferences { gap:10px }
+  .preferences select { padding:0 4px; font-size:13px }
   .actions nav { overflow-x:auto; max-width:100%; scrollbar-width:thin }
   .source-actions { justify-content:flex-end }
 }
@@ -254,3 +287,14 @@
 .limitations summary { color:#86572b; font-weight:600 }
 .limitations p { margin-top:8px }
 .go-files { margin-top:18px; font-weight:600 }
+
+@media(max-width:500px) {
+  header { gap:8px; padding:0 9px }
+  header .brand { font-size:15px }
+  header .mark,#settings svg { display:none }
+  #readingPreferences,#changeCommit { font-size:12px }
+  #task,#readingDefaults { padding:16px }
+  #task .buttons { bottom:-16px }
+  #taskPreferences { padding:10px }
+  .preference-note { flex-wrap:wrap }
+}

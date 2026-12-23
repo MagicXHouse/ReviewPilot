@@ -78,9 +78,10 @@ BRIEF = obj(
     example=obj(input=text(160), claim=ID, **{"source?": text(100)}),
     decisions=many(obj(question=text(90), claim=ID, suggestion=text(160),
                        **{"page?": ID}), 0, 3))
+REPORT_STYLES = ("通俗直白", "专业简洁", "严谨学术")
 REPORT = obj(type=one("report"), title=text(160), lead=many(ID, 1, 10),
              claims=many(CLAIM, 1, 640), pages=many(PAGE, 0, 80),
-             **{"background?": BACKGROUND, "glossary?": many(TERM, 1, 80), "revision?": REVISION},
+             **{"style?": one(*REPORT_STYLES), "background?": BACKGROUND, "glossary?": many(TERM, 1, 80), "revision?": REVISION},
              **{"fileReviews?": many(FILE_REVIEW, 0, 5000), "readingPath?": many(READING_STEP, 1, 6),
                 "brief?": BRIEF, "overview?": OVERVIEW},
              gaps=many(obj(target=ID, reason=text(), next=text()), 0))

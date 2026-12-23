@@ -11,6 +11,7 @@
 
   <script defer src="/questions.js"></script>
   <script defer src="/personal.js"></script>
+  <script defer src="/preferences.js"></script>
   <script defer src="/reader.js"></script>
   <script defer src="/lookup.js"></script>
   <script defer src="/files.js"></script>
@@ -27,6 +28,7 @@
     </div>
     <span class="header-title">提交阅读</span>
     <button id="changeCommit" hidden><i data-icon="branch"></i>切换提交</button>
+    <button id="readingPreferences">阅读偏好</button>
     <button id="settings" class="settings" disabled><i class="dot"></i>DeepSeek<span id="connection">未配置</span><i data-icon="settings"></i></button>
   </header>
   <div class="workspace">
@@ -95,13 +97,11 @@
             <select id="reportNames" aria-label="切换报告" hidden></select>
             <span id="reportState" role="status"></span>
             <button id="questions" class="link" hidden title="选中报告中的文字，记下没读懂的地方">阅读疑问 <span id="questionCount">0</span></button>
-            <button id="upgrade" class="link" hidden>AI 修改当前报告</button>
             <details id="reportMenu">
               <summary>更多操作</summary>
               <div>
                 <button id="terms" class="link" hidden>术语表</button>
                 <button id="inherit" class="link" hidden>继承旧报告</button>
-                <button id="parallelTask" class="link" title="复制同一份任务，交给多个 Agent 同时生成报告">并行评审</button>
                 <button id="reloadGuide" class="link">刷新报告</button>
                 <button id="deleteGuide" class="link" hidden>删除报告</button>
               </div>
@@ -229,13 +229,39 @@
       <button id="savePage" class="primary">保存我的版本</button>
     </div>
   </dialog>
+  <dialog id="readingDefaults" aria-labelledby="defaultTitle">
+    <h2 id="defaultTitle">阅读偏好<button class="icon" data-close aria-label="关闭"><i data-icon="close"></i></button></h2>
+    <p id="defaultNote"></p>
+    <div id="defaultFields" class="preferences"></div>
+    <div class="buttons">
+      <button id="resetPreferences" class="link">恢复初始值</button>
+      <button data-close class="secondary">取消</button>
+      <button id="savePreferences" class="primary">保存偏好</button>
+    </div>
+  </dialog>
   <dialog id="task" aria-labelledby="taskTitle">
-    <h2 id="taskTitle">交给 Agent<button class="icon" data-close aria-label="关闭"><i data-icon="close"></i></button></h2>
+    <h2 id="taskTitle"><span id="taskHeading">交给 Agent</span><button class="icon" data-close aria-label="关闭"><i data-icon="close"></i></button></h2>
     <p>复制任务，粘贴到能读取本地仓库的 Agent 窗口。页面不会自动发送代码。</p>
-    <label for="intent">希望 Agent 做什么</label>
-    <select id="intent"></select>
+    <div class="task-options">
+      <div>
+        <label for="intent">希望 Agent 做什么</label>
+        <select id="intent"></select>
+      </div>
+      <div id="polishOptions" hidden>
+        <label for="polishScope">润色范围</label>
+        <select id="polishScope">
+          <option value="all">AI 摘要和文件修改说明</option>
+          <option value="summary">仅 AI 摘要</option>
+          <option value="files">仅文件修改说明</option>
+        </select>
+      </div>
+    </div>
     <p id="upgradeHint" hidden></p>
-    <p id="parallelHint" hidden>同一份任务可粘贴给多个 Agent。各自运行分配命令后会得到独立文件名，写完后即可在报告列表切换。</p>
+    <details id="taskPreferences" hidden>
+      <summary><b id="taskPreferencesTitle">本次阅读偏好</b><span id="taskProfile"></span></summary>
+      <div id="taskFields" class="preferences"></div>
+      <div class="preference-note">仅本次生效，默认值可在「阅读偏好」中修改。<button class="link" id="resetTaskPreferences">使用已存偏好</button></div>
+    </details>
     <section id="materials" aria-labelledby="materialsTitle">
       <div class="material-bar">
         <strong id="materialsTitle">辅助资料 <small id="materialCount">可选</small></strong>
@@ -250,10 +276,12 @@
       <ul id="materialList"></ul>
       <div id="materialNote" role="status"></div>
     </section>
-    <label for="focus">补充要求</label>
+    <label id="focusLabel" for="focus">补充要求</label>
     <textarea id="focus" rows="2" maxlength="2000" placeholder="可选。例如我只熟悉 Web，帮我对照一下 Native 的实现。"></textarea>
-    <label for="brief">任务预览</label>
-    <textarea id="brief" readonly rows="10" spellcheck="false"></textarea>
+    <details id="taskPreview">
+      <summary>任务预览</summary>
+      <textarea id="brief" aria-label="任务预览" readonly rows="10" spellcheck="false"></textarea>
+    </details>
     <div class="buttons"><span id="copyNote" role="status"></span><button id="copyTask" class="primary"><i data-icon="copy"></i>复制任务</button></div>
   </dialog>
   <dialog id="prefs" aria-labelledby="prefsTitle">

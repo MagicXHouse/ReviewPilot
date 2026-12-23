@@ -458,7 +458,68 @@ class ReaderTests(unittest.TestCase):
             inheritance.inspect_source(str(self.repo), head, head, "main")
         with self.assertRaises(ReviewError):
             inheritance.inspect_source(str(self.repo), head, self.sha, "../main")
-    def test_parallel_agents_report_independently(self):
+    def test_polish_scope_backup_and_labels(self):
+        doc = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+        doc["snapshot"] = self.doc["snapshot"]
+        self.write(doc)
+        version = self.read()["version"]
+        original = self.output.read_bytes()
+        self.assertEqual(report.listing(self.repo, self.sha)["entries"][0]["style"], "通俗直白")
+        draft = report.make_draft(self.output, version, polish="summary")
+        body = doc["report"]
+        body["style"] = "专业简洁"
+        body["title"] = "满额折扣包含临界值"
+        body["brief"]["plan"][0]["label"] = "边界判断"
+        body["claims"][0]["text"] = "订单达到活动门槛即享受折扣。"
+        draft.write_text(json.dumps(doc))
+        for scope in (None, "files", "all"):
+            with self.assertRaisesRegex(ReviewError, "草稿路径"):
+                report.apply_draft(self.repo, self.sha, "main", draft, polish=scope)
+        for field, key, value in [(body["fileReviews"][0], "description", "不能动文件说明"),
+                                  (body["claims"][0], "kind", "inference"),
+                                  (body["claims"][0], "refs", ["old"])]:
+            previous = field[key]
+            field[key] = value
+            draft.write_text(json.dumps(doc))
+            with self.assertRaisesRegex(ReviewError, "润色超出"):
+                report.apply_draft(self.repo, self.sha, "main", draft, polish="summary")
+            field[key] = previous
+        self.assertEqual(self.output.read_bytes(), original)
+        draft.write_text(json.dumps(doc))
+        backup = report.apply_draft(self.repo, self.sha, "main", draft, polish="summary")
+        self.assertEqual(backup.read_bytes(), original)
+        self.assertEqual(report.listing(self.repo, self.sha)["entries"][0]["style"], "专业简洁")
+        self.assertEqual(self.read()["report"], body)
+
+    def test_file_only_polish_cannot_relabel_or_edit_summary(self):
+        doc = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+        doc["snapshot"] = self.doc["snapshot"]
+        self.write(doc)
+        draft = report.make_draft(self.output, self.read()["version"], polish="files")
+        doc["report"]["fileReviews"][0]["description"] = "满足门槛即可享有折扣。"
+        invalid = copy.deepcopy(doc)
+        invalid["report"]["style"] = "严谨学术"
+        draft.write_text(json.dumps(invalid))
+        with self.assertRaisesRegex(ReviewError, "润色超出"):
+            report.apply_draft(self.repo, self.sha, "main", draft, polish="files")
+        draft.write_text(json.dumps(doc))
+        report.apply_draft(self.repo, self.sha, "main", draft, polish="files")
+        self.assertEqual(self.read()["report"], doc["report"])
+
+    def test_report_tags_and_invalid_reports_remain_discoverable(self):
+        self.output.write_text("bad JSON")
+        self.assertIsNone(report.listing(self.repo, self.sha)["entries"][0]["style"])
+        doc = copy.deepcopy(self.doc)
+        doc["report"]["style"] = "unknown"
+        with self.assertRaises(ReviewError):
+            protocol.validate(doc)
+        path = report.new_path(self.repo, self.sha, "x"*40)
+        self.assertRegex(path.stem, r"^x{40}-\d{10}-[a-f0-9]{8}$")
+        with patch("sys.argv", ["report.py", "--repo", str(self.repo), "--head", self.sha]), \
+                patch("sys.stderr"), self.assertRaises(SystemExit):
+            report.main()
+
+    def test_new_reports_get_distinct_agent_names(self):
         def submit(priority):
             file = report.new_path(self.repo, self.sha, "same-agent")
             doc = copy.deepcopy(self.doc)

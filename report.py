@@ -1,6 +1,7 @@
 """Local report discovery and verification, shared by the reader and external agents."""
 import argparse
 from contextlib import suppress
+from functools import lru_cache
 import hashlib
 import io
 import json
@@ -10,8 +11,9 @@ import re
 import secrets
 import subprocess
 import tempfile
+import time
 
-from protocol import SCHEMA, require, validate
+from protocol import REPORT_STYLES, SCHEMA, require, validate
 from repository import (RAW_LIMIT, SECRET_PATH, ReviewError, changes, git, git_process,
                         repository, resolve)
 
@@ -46,7 +48,7 @@ def revision(file):
 def new_path(root, head, agent):
     require(NAME.fullmatch(agent) and len(agent) <= 40,
             "Agent 标识请使用 1 至 40 位英文字母、数字、短横线或下划线。")
-    path = location(root, head, f"{agent}-{secrets.token_hex(8)}")
+    path = location(root, head, f"{agent}-{int(time.time())}-{secrets.token_hex(4)}")
     path.parent.mkdir(parents=True, exist_ok=True)
     require(not path.exists(), "报告名发生冲突，请重新生成。")
     return path
@@ -66,13 +68,24 @@ def delete_file(target, stamp):
         raise ReviewError("删除失败，请检查目录权限或文件占用。") from None
 
 
+@lru_cache(maxsize=256)
+def report_style(path, stamp):
+    # The reader polls this list. Parse each file version once, including invalid ones.
+    try:
+        style = json.loads(read_bytes(path)).get("report", {}).get("style")
+        return style if style in REPORT_STYLES else None
+    except (ReviewError, ValueError, AttributeError, RecursionError):
+        return None
+
+
 def listing(root, head):
     path = folder(root, head)
     entries = []
     try:
         for f in sorted(path.glob("*.json")):
             if NAME.fullmatch(f.stem) and not f.is_symlink() and f.is_file():
-                entries.append(dict(name=f.stem, stamp=revision(f)))
+                stamp = revision(f)
+                entries.append(dict(name=f.stem, stamp=stamp, style=report_style(f, stamp)))
     except OSError as exc:
         raise ReviewError("暂时无法读取报告目录。") from exc
     return dict(directory=str(path), entries=entries, skill=str(SKILL), cli=str(HOME / "report.py"))
@@ -229,24 +242,67 @@ def verify_report(root, head, raw):
                 version=hashlib.sha256(raw).hexdigest())
 
 
-def make_draft(target, expected, *, personal=None):
+def polish_structure(raw, scope):
+    """Compare everything except displayed prose within the chosen scope."""
+    document = json.loads(raw)
+    body = document["report"]
+    if scope in ("summary", "all"):
+        body.pop("style", None)
+        body.pop("title")
+        ids = set(body["lead"][:1])
+        overview = body.get("overview")
+        if overview:
+            ids.update(overview["knowledge"])
+            ids.update(overview[key] for key in ("background", "interfaces", "impact", "verification"))
+        else:
+            ids.update(body["lead"])
+            if "background" in body:
+                body["background"].pop("scenario")
+        if brief := body.get("brief"):
+            for item in brief["plan"]:
+                item.pop("label")
+                ids.add(item["claim"])
+            brief["example"].pop("input")
+            ids.add(brief["example"]["claim"])
+            for item in brief["decisions"]:
+                item.pop("question")
+                item.pop("suggestion")
+                ids.add(item["claim"])
+        for claim in body["claims"]:
+            if claim["id"] in ids:
+                claim.pop("text")
+    if scope in ("files", "all"):
+        for file in body.get("fileReviews", []):
+            if "description" in file:
+                file["description"] = ""
+    return document
+
+
+def draft_purpose(personal, polish):
+    if polish is not None:
+        require(personal is None and polish in ("summary", "files", "all"), "请指定有效的润色范围。")
+        return f"polish-{polish}."
+    return "" if personal is None else f"personal-{personal}."
+
+
+def make_draft(target, expected, *, personal=None, polish=None):
     raw = read_bytes(target)
     require(hashlib.sha256(raw).hexdigest() == expected, "当前报告已变化，请重新复制修改任务。")
     # Drafts are not .json files and never enter the reader's live report list.
     prefix = f".{target.stem}.{expected}."
     if personal is not None:
         personal_path(target, expected, personal)
-        prefix += f"personal-{personal}."
+    prefix += draft_purpose(personal, polish)
     with tempfile.NamedTemporaryFile(dir=target.parent, prefix=prefix,
                                      suffix=".draft", delete=False) as draft:
         draft.write(raw)
     return Path(draft.name)
 
 
-def apply_draft(root, head, name, draft, *, resolved=None, personal=None):
+def apply_draft(root, head, name, draft, *, resolved=None, personal=None, polish=None):
     target = location(root, head, name)
     draft = Path(draft).absolute()
-    purpose = "" if personal is None else rf"personal-{re.escape(personal)}\."
+    purpose = re.escape(draft_purpose(personal, polish))
     match = re.fullmatch(rf"\.{re.escape(name)}\.([0-9a-f]{{64}})\.{purpose}[\w-]+\.draft", draft.name)
     require(match and draft.parent == target.parent and draft.resolve() == draft and draft.is_file(),
             "请使用当前报告的 --draft 命令返回的草稿路径。")
@@ -257,6 +313,10 @@ def apply_draft(root, head, name, draft, *, resolved=None, personal=None):
     require(hashlib.sha256(original).hexdigest() == expected, "报告已被修改，未覆盖。")
     old = verify_report(root, head, original)
     require(old["snapshot"] == data["snapshot"], "草稿不能改变原报告的比较范围。")
+    if polish is not None:
+        require(resolved is None, "润色不能清理疑问。")
+        require(polish_structure(original, polish) == polish_structure(raw, polish),
+                "润色超出了所选范围，仅可改写选中的正文和摘要风格，保留结构、引用和评级。")
     if resolved is not None:
         require(re.fullmatch(r"[a-f0-9]{32}:[1-9]\d{0,8}(,[1-9]\d{0,8})*", resolved),
                 "请在批次号后填写实际改写的疑问编号，多个编号用英文逗号分隔。")
@@ -327,8 +387,8 @@ def main():
     parser.add_argument("--repo", help="目标仓库路径")
     parser.add_argument("--head", help="提交 SHA，至少 7 位")
     group = parser.add_mutually_exclusive_group()
-    group.add_argument("--name", default="main", help="报告名，不带 .json")
-    group.add_argument("--new", metavar="AGENT", help="为并行任务生成独立报告路径，参数为 Agent 简称")
+    group.add_argument("--name", help="报告名，不带 .json")
+    group.add_argument("--new", metavar="AGENT", help="为新报告生成唯一路径，参数为 Agent 简称")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--prepare", action="store_true", help="建立输出目录并打印目标路径")
     mode.add_argument("--draft", metavar="VERSION", help="按页面版本创建当前报告的修改草稿")
@@ -336,6 +396,7 @@ def main():
     result = parser.add_mutually_exclusive_group()
     result.add_argument("--resolved", metavar="BATCH:NUMBERS", help="仅清理本次成功改写的疑问")
     result.add_argument("--personal", metavar="TICKET", help="生成个人阅读版，保留原报告")
+    result.add_argument("--polish", choices=("summary", "files", "all"), help="仅润色摘要、文件说明或两者")
     parser.add_argument("--schema", action="store_true", help="输出完整 JSON Schema")
     args = parser.parse_args()
     if args.schema:
@@ -343,6 +404,10 @@ def main():
         return
     if not args.repo or not args.head:
         parser.error("需要 --repo 和 --head")
+    if args.name is None and args.new is None:
+        parser.error("新建报告请指定 --new AGENT，已有报告请指定 --name NAME")
+    if args.polish and args.draft is None and args.apply is None:
+        parser.error("--polish 只能配合 --draft 或 --apply 使用")
     if args.resolved is not None and args.apply is None:
         parser.error("--resolved 只能配合 --apply 使用")
     if args.personal is not None and args.draft is None and args.apply is None:
@@ -357,10 +422,11 @@ def main():
             return
         target = location(root, head, args.name)
         if args.draft is not None:
-            print(make_draft(target, args.draft, personal=args.personal))
+            print(make_draft(target, args.draft, personal=args.personal, polish=args.polish))
             return
         if args.apply is not None:
-            result = apply_draft(root, head, args.name, args.apply, resolved=args.resolved, personal=args.personal)
+            result = apply_draft(root, head, args.name, args.apply, resolved=args.resolved,
+                                 personal=args.personal, polish=args.polish)
             if args.personal is not None:
                 print(f"个人改写已就绪 {result}，原报告未改动。")
             else:

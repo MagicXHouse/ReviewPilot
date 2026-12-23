@@ -10,6 +10,7 @@ const events = {addEventListener(){}};
 const context = {$:()=>({}),setTimeout(){},document:events,window:events,structuredClone};
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../web/questions.js"),"utf8"),context);
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../web/personal.js"),"utf8"),context);
+vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../web/preferences.js"),"utf8"),context);
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../web/reader.js"),"utf8"),context);
 const {chapterStatus,indexTerms} = context;
 
@@ -190,4 +191,74 @@ test("preserve legacy progress and distinguish reading from review",()=>{
   assert.deepEqual(status("flag"),{read:false,flag:true});
   assert.deepEqual(status({read:true,flag:true}),{read:true,flag:true});
   assert.deepEqual(status(undefined),{read:false,flag:false});
+});
+
+function memoryStorage() {
+  const data = new Map();
+  context.localStorage = {getItem:key=>data.get(key) ?? null, setItem:(k,v)=>data.set(k,v),
+    removeItem:key=>data.delete(key)};
+  return data;
+}
+
+test("language defaults follow the reader while business knowledge follows the repository",()=>{
+  memoryStorage();
+  const a = context.loadPreferences("alpha");
+  assert.equal(a.level,"资深开发者");
+  assert.equal(a.familiarity,"完全陌生");
+  context.storePreferences("alpha",{...a,style:"专业简洁",familiarity:"领域专家",topics:["内存","内存","未知"]});
+  const b = context.loadPreferences("beta");
+  assert.equal(b.style,"专业简洁");
+  assert.equal(b.familiarity,"完全陌生");
+  assert.ok(!b.topics.includes("内存"));
+  context.storePreferences("beta",{...b,custom:"只讲必要背景",topics:[]});
+  const restored = context.loadPreferences("alpha");
+  assert.equal(restored.familiarity,"领域专家");
+  assert.deepEqual([...restored.topics],["内存"]);
+  assert.equal(restored.custom,"只讲必要背景");
+  assert.equal(context.loadPreferences("beta").topics.length,0);
+  restored.topics.push("性能");
+  assert.equal(context.loadPreferences("alpha").topics.length,1);
+  assert.equal(context.normalizePreferences({style:"unknown"}).style,"通俗直白");
+});
+
+test("each choice has writing guidance and custom text stays quoted",()=>{
+  const prompts = JSON.parse(fs.readFileSync(path.join(__dirname,"../web/tasks.json"),"utf8"));
+  const choices = vm.runInNewContext("preferenceChoices",context);
+  for (const [key,[label,...values]] of Object.entries(choices)) {
+    for (const option of values) {
+      const result = context.preferenceInstructions(context.normalizePreferences({
+        [key]:option,custom:"a\n\"b"
+      }),prompts.preferences);
+      assert.ok(result.includes(label+" · "+option) && result.includes(prompts.preferences[option]));
+      assert.ok(!result.includes("undefined"));
+      assert.ok(result.includes(JSON.stringify("a\n\"b")));
+    }
+  }
+  assert.equal(prompts.independent,undefined);
+  assert.equal(prompts.answer.action,undefined);
+  assert.ok(prompts.answer.questions && prompts.polish);
+});
+
+test("new labels survive an edit, legacy labels stay readable and duplicates are distinct",()=>{
+  const item = {name:"codex-1751234567-1234abcd",stamp:"1770000000000000000-1-1",style:"专业简洁"};
+  assert.match(context.reportLabel(item),/^Codex · 专业简洁 · /);
+  assert.equal(context.reportLabel(item),context.reportLabel({...item,stamp:"1711111111111111111-0-1"}));
+  assert.match(context.reportLabel({...item,name:"main"}),/^历史报告 · /);
+  assert.match(context.reportLabel({...item,name:"claude-0123456789abcdef"}),/^Claude · /);
+  const pair = context.reportLabels([item,{...item,name:"codex-1751234567-abcdef12"}]);
+  assert.notEqual(pair[0],pair[1]);
+});
+
+test("unbound code questions attach only once without moving legacy report questions",()=>{
+  const data = memoryStorage();
+  const old = {number:1,version:"v1",part:"description"};
+  const pending = {number:2,version:"",part:"code"};
+  data.set("q/main",JSON.stringify([old,pending]));
+  context.attachPendingQuestions("q/","@pending",true);
+  assert.deepEqual(JSON.parse(data.get("q/main")),[old]);
+  data.set("q/first",JSON.stringify([{number:3}]));
+  context.attachPendingQuestions("q/","first",false);
+  context.attachPendingQuestions("q/","second",false);
+  assert.deepEqual(JSON.parse(data.get("q/first")),[{number:3},{...pending,number:4}]);
+  assert.ok(!data.has("q/second") && !data.has("q/@pending"));
 });

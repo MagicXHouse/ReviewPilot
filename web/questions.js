@@ -1,5 +1,28 @@
 "use strict";
 
+// Attach questions asked before the first report to the first valid report opened.
+function attachPendingQuestions(prefix, name, legacy) {
+  const pending = prefix+(legacy ? "main" : "@pending");
+  const target = prefix+name;
+  if (pending===target) return;
+  try {
+    const old = JSON.parse(localStorage.getItem(pending));
+    if (!Array.isArray(old) || !old.length) return;
+    const moving = old.filter(q=>!legacy || (q.part==="code" && q.version===""));
+    if (!moving.length) return;
+    const items = JSON.parse(localStorage.getItem(target)) || [];
+    let next = items.at(-1)?.number || 0;
+    for (const q of moving) {
+      next = Math.max(next+1,q.number);
+      items.push({...q,number:next});
+    }
+    localStorage.setItem(target,JSON.stringify(items));
+    const remaining = old.filter(q=>!moving.includes(q));
+    if (remaining.length) localStorage.setItem(pending,JSON.stringify(remaining));
+    else localStorage.removeItem(pending);
+  } catch { toast("暂时无法接续之前的代码疑问，请检查浏览器存储。"); }
+}
+
 // Keep the original passage even if the report is later replaced.
 function questionAnchor(text, start, end) {
   const quote = text.slice(start,end).trim();

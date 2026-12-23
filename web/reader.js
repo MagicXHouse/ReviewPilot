@@ -44,6 +44,18 @@ function briefExamples(brief) {
   return brief.examples ?? [brief.example];
 }
 
+function fileCoverage(report,total) {
+  const count = (report.fileReviews || []).filter(file=>file.description).length;
+  return "已说明 "+count+" / "+total+" 个文件";
+}
+
+function backupLabel(item,index) {
+  const date = new Date(item.time);
+  const two = n=>String(n).padStart(2,"0");
+  const day = [date.getFullYear(),two(date.getMonth()+1),two(date.getDate())].join("-");
+  return (index===0 ? "上一版" : "往前 "+(index+1)+" 版")+" · "+day+" "+date.toTimeString().slice(0,8)+" 更新前";
+}
+
 function reportLabelOption(input, windows) {
   const label = input.trim();
   if (!label) return "";
@@ -158,7 +170,7 @@ const reader = (() => {
     }
   }
   $("terms").onclick = ()=>{
-    $("definitions").replaceChildren(...documentData.report.glossary.map(definition));
+    $("definitions").replaceChildren(...displayed.report.glossary.map(definition));
     $("dictionary").showModal();
   };
   document.addEventListener("keydown",e=>{ if (e.key==="Escape") hideTerm(); });
@@ -170,6 +182,9 @@ const reader = (() => {
     if (!documentData) {
       readingQuestions.bind(null);
       $("reportEdition").hidden = true;
+      $("reportVersions").hidden = $("pastVersion").hidden = true;
+      $("reportVersions").disabled = false;
+      document.body.classList.remove("viewing-backup");
       editions = displayed = null;
     }
     $("dictionary").close();
@@ -216,7 +231,7 @@ const reader = (() => {
     $("mission").hidden = history;
     $("analyzeHistory").hidden = !history;
     document.body.classList.toggle("reading",!diff);
-    $("scopeLabel").textContent = "划选修改说明或代码，添加阅读疑问";
+    $("scopeLabel").textContent = displayed?.backup ? "正在查看历史版本的文件说明和优先级" : "划选修改说明或代码，添加阅读疑问";
     if (history) {
       readingQuestions.show(null);
       questionHistory.open(manifest.directory,snapshot.sha,$("reportNames").options);
@@ -266,7 +281,7 @@ const reader = (() => {
     const base = documentData?.snapshot.compareMode==="range" ? documentData.snapshot.base : "";
     try {
       const data = await api("preview",{path:repo.path,sha:snapshot.sha,expanded:wide,base});
-      if (request===previewRequest) setComparison(documentData,data,wide);
+      if (request===previewRequest) setComparison(displayed?.backup ? displayed : documentData,data,wide);
     } catch (e) { if (request===previewRequest) toast(e.message); }
   };
   function oldLink(origin) {
@@ -383,7 +398,7 @@ const reader = (() => {
     previousReports(history);
   }
   async function sync(force = false, requested = "") {
-    if (!snapshot || !repo || (!force && syncing)) return;
+    if (!snapshot || !repo || (!force && (syncing || displayed?.backup || $("reportVersions").disabled))) return;
     syncing = true;
     const token = ++requestId;
     const params = {path:repo.path, sha:snapshot.sha};
@@ -463,15 +478,19 @@ const reader = (() => {
         ? await api("preview",{...params,base:data.snapshot.base}) : snapshot;
       if (token !== requestId) return;
       documentData = data;
-      terms = indexTerms(data.report.glossary);
       reportTools();
-      evidence = new Map(data.sources.map(s => [s.id, s]));
       let saved;
       if (!data.original) {
         try { saved = JSON.parse(localStorage.getItem("rp:edits:"+info.directory+"/"+currentName)); }
         catch { /* Old local drafts are optional. */ }
       }
       editions = reportEditions(data,saved);
+      const versions = data.versions || [];
+      const picker = $("reportVersions");
+      picker.replaceChildren(new Option("历史版本（"+versions.length+"）",""),
+        ...versions.map((item,i)=>new Option(backupLabel(item,i),item.tag)));
+      picker.hidden = !versions.length;
+      picker.disabled = false;
       selectEdition(editions.polished || editions.original);
       progressKey = "rp:guide:" + info.directory + "/" + currentName;
       const cleared = bindQuestions(data,currentName);
@@ -480,8 +499,7 @@ const reader = (() => {
       const atFile = firstOpen && url.get("file");
       firstOpen = false;
       $("guideError").hidden = true;
-      const count = (data.report.fileReviews || []).filter(f=>f.description).length;
-      $("reportState").textContent = count || data.report.overview ? count+" / "+preview.total+" 份修改说明" : "旧版报告";
+      $("reportState").textContent = fileCoverage(data.report,preview.total);
       $("paper").replaceChildren();
       setComparison(data,preview,!!reuse && changedFiles.expanded());
       if (!atFile || !changedFiles.openPath(atFile)) displayReport();
@@ -601,19 +619,61 @@ const reader = (() => {
 
   function selectEdition(next) {
     displayed = next;
+    const past = !!next.backup;
+    const data = past ? next : documentData;
+    terms = indexTerms(next.report.glossary);
+    evidence = new Map(data.sources.map(s=>[s.id,s]));
     claims = new Map(next.report.claims.map(c=>[c.id,c]));
-    $("reportEdition").hidden = !editions.polished;
+    $("terms").hidden = !next.report.glossary?.length;
+    document.body.classList.toggle("viewing-backup",past);
+    $("pastVersion").hidden = !past;
+    const picker = $("reportVersions");
+    picker.value = next.backup || "";
+    picker.options[0].text = past ? "当前版本" : "历史版本（"+(picker.options.length-1)+"）";
+    picker.title = past ? picker.selectedOptions[0].text : "查看每次更新前保留的备份";
+    $("reportEdition").hidden = past || !editions.polished;
     $("showOriginal").setAttribute("aria-pressed",String(next===editions.original));
     $("showPolished").setAttribute("aria-pressed",String(next===editions.polished));
     $("showPolished").title = editions.polished?.legacy ? "本浏览器保存的旧稿，可能包含手动修改" : "";
   }
   function switchEdition(next) {
     if (!next || next===displayed) return;
+    const changeVersion = displayed?.backup || next.backup;
     const scroll = $("summary").scrollTop;
+    hideTerm();
     selectEdition(next);
+    if (changeVersion) {
+      $("reportState").textContent = fileCoverage(next.report,comparison.total);
+      changedFiles.attach(next.backup ? next : documentData);
+    }
     displayReport();
-    $("summary").scrollTop = scroll;
+    if (!changeVersion) $("summary").scrollTop = scroll;
   }
+  async function switchVersion(tag) {
+    const live = documentData, picker = $("reportVersions");
+    if (!live || picker.disabled) return;
+    if (!tag) {
+      switchEdition(editions.polished || editions.original);
+      await sync();
+      return;
+    }
+    const item = live.versions.find(v=>v.tag===tag);
+    if (!item) return;
+    picker.disabled = true;
+    picker.value = displayed?.backup || "";
+    try {
+      const data = await api("guide/backup",{path:repo.path,sha:snapshot.sha,name:currentName,
+        version:live.version,tag,stamp:item.stamp});
+      if (documentData!==live) return;
+      switchEdition(data);
+    } catch (error) {
+      if (documentData===live) toast("无法打开该历史版本。"+error.message);
+    } finally {
+      if (documentData===live) picker.disabled = false;
+    }
+  }
+  $("reportVersions").onchange = ()=>switchVersion($("reportVersions").value);
+  $("backToLatest").onclick = ()=>switchVersion("");
   $("showOriginal").onclick = ()=>switchEdition(editions?.original);
   $("showPolished").onclick = ()=>switchEdition(editions?.polished);
   function jumpToQuestion(item) {
@@ -627,6 +687,7 @@ const reader = (() => {
     return true;
   }
   function showQuestions(root,place) {
+    if (displayed?.backup) return readingQuestions.show(null);
     readingQuestions.show(root,{...place,commitTitle:snapshot.title,style:displayed?.report.style},displayed?.version);
   }
   $("askOverall").onclick = $("askOverallFromList").onclick = ()=>{
@@ -660,10 +721,10 @@ const reader = (() => {
         showFile(file);
       });
       toggle.setAttribute("aria-pressed",String(read));
-      bar.append(toggle);
+      if (!displayed?.backup) bar.append(toggle);
     } else {
       note.append(el("span",documentData ? "旧报告未提供这份文件的修改说明。" : "生成报告后，这里会显示当前文件改了什么、为什么改。"));
-      bar.append(button(documentData ? "请 Agent 补充" : "生成报告任务",()=>task(documentData ? "files" : "create")));
+      if (!displayed?.backup) bar.append(button(documentData ? "请 Agent 补充" : "生成报告任务",()=>task(documentData ? "files" : "create")));
     }
     const snap = documentData?.snapshot || {head:snapshot.sha,base:snapshot.parents[0] || null};
     showQuestions($("diff"),{view:"diff",pageId:id,path:file.path,previous:file.previous,
@@ -749,7 +810,8 @@ const reader = (() => {
       section.append(effects);
     } else {
       const legacy = el("div",undefined,"legacy-brief");
-      legacy.append(el("span","旧版报告保留原文。升级可补全摘要和逐文件说明。"),button("请 Agent 更新",()=>task("upgrade")));
+      legacy.append(el("span",displayed.backup ? "旧版报告保留原文。" : "旧版报告保留原文。升级可补全摘要和逐文件说明。"));
+      if (!displayed.backup) legacy.append(button("请 Agent 更新",()=>task("upgrade")));
       section.append(legacy);
     }
     if (brief) renderDecisions(section,brief);
@@ -771,14 +833,15 @@ const reader = (() => {
     summary.append(el("b","本版更新 "+rev.updates.length));
     box.append(summary);
     for (const change of rev.updates) {
-      const page = change.page==="summary" ? null : documentData.report.pages.find(p=>p.id===change.page);
+      const page = change.page==="summary" ? null : displayed.report.pages.find(p=>p.id===change.page);
       const c = claims.get(change.claim);
       const item = el("p");
       item.append(claimBadge(c.kind),c.text,
         button("依据",()=>showSource(c.refs[0],{page,focus:c.text,refs:c.refs,materials:c.materials})));
       box.append(item);
     }
-    box.append(oldLink(rev),button("查看两版差异",()=>{
+    box.append(oldLink(rev));
+    if (!displayed.backup) box.append(button("查看两版差异",()=>{
       $("historyPicker").showModal();
       previousReports($("historyBody"),rev);
     }));
@@ -828,7 +891,7 @@ const reader = (() => {
       context.append(controls);
     }
     const s = evidence.get(id);
-    const src = documentData.snippets[id];
+    const src = (displayed.backup ? displayed : documentData).snippets[id];
     const version = documentData.snapshot[s.side];
     const file = comparison.changes.find(f=>(s.side==="base" ? f.previous || f.path : f.path)===s.path);
     $("openDiff").hidden = !file;
@@ -971,6 +1034,7 @@ const reader = (() => {
     }
   }
   async function task(intent, context, questions, batchId) {
+    if (displayed?.backup) return toast("历史版本仅供查看，请先返回当前版本。");
     if (!manifest) return toast("请先加载本地报告目录。");
     const target = snapshot;
     const selectedReport = documentData;

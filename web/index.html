@@ -129,6 +129,11 @@
               <button id="showPolished" aria-pressed="false">AI 润色稿</button>
             </div>
             <span id="reportState" role="status"></span>
+            <select id="reportVersions" aria-label="历史版本" hidden></select>
+            <div id="pastVersion" hidden>
+              <span>历史版本 · 只读</span>
+              <button id="backToLatest" class="link">返回当前版本</button>
+            </div>
             <div id="questionTools" hidden>
               <button id="askOverall" class="link" title="无需选中文字，直接针对整体提问">＋ 整体提问</button>
               <button id="questions" class="link" title="查看、解答和归档疑问">阅读疑问 <span id="questionCount">0</span></button>

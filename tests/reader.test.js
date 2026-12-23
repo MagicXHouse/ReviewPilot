@@ -55,6 +55,20 @@ test("a publication clears only matching, still-understood questions from the ex
   assert.deepEqual(context.remainingQuestions(kept,receipt),kept);
 });
 
+test("file coverage counts described paths, not reports or versions",()=>{
+  const report = {fileReviews:[{path:"a",description:"说明"},{path:"b",priority:"high"}]};
+  assert.equal(context.fileCoverage(report,2),"已说明 1 / 2 个文件");
+  report.fileReviews[1].description = "另一份说明";
+  assert.equal(context.fileCoverage(report,2),"已说明 2 / 2 个文件");
+  assert.equal(context.fileCoverage({},2),"已说明 0 / 2 个文件");
+});
+
+test("historical choices describe when a backup was made and distinguish same-second copies",()=>{
+  const entry = {time:new Date(2026,11,23,15,54,59).getTime()};
+  assert.match(context.backupLabel(entry,0),/上一版.*2026-12-23 15:54:59 更新前/);
+  assert.notEqual(context.backupLabel(entry,1),context.backupLabel(entry,0));
+});
+
 test("published polish and its original take precedence over legacy drafts",()=>{
   const original = {version:"v1",report:{title:"原文"}};
   const data = {version:"v2",report:{title:"新版"},original};

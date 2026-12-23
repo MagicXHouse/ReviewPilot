@@ -324,6 +324,63 @@ class ReaderTests(unittest.TestCase):
         report.apply_draft(self.repo, self.sha, "main", draft)
         self.assertNotIn("original", self.read())
 
+    def test_versions_include_polish_and_question_rewrites_without_replaying_receipts(self):
+        doc = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+        doc["snapshot"] = self.doc["snapshot"]
+        self.write(doc)
+        first = self.read()
+        self.assertEqual(first["versions"], [])
+        draft = report.make_draft(self.output, first["version"])
+        doc["report"]["title"] = "回答了读者的问题"
+        doc["report"]["fileReviews"][0]["priority"] = "medium"
+        draft.write_text(json.dumps(doc))
+        report.apply_draft(self.repo, self.sha, "main", draft, resolved="b"*32+":2")
+        second = self.read()
+        self.assertEqual(second["resolved"]["numbers"], [2])
+        draft = report.make_draft(self.output, second["version"], polish="summary")
+        doc["report"]["title"] = "润色后的报告"
+        draft.write_text(json.dumps(doc))
+        report.apply_draft(self.repo, self.sha, "main", draft, polish="summary")
+        live = self.read()
+        self.assertEqual(len(live["versions"]), 2)
+        for item, expected in zip(live["versions"], [second, first]):
+            result = app.handle("/api/guide/backup", dict(path=str(self.repo), sha=self.sha,
+                                name="main", version=live["version"], **item), "")
+            for field in ("report", "sources", "snippets", "version"):
+                self.assertEqual(result[field], expected[field])
+            self.assertNotIn("resolved", result)
+            self.assertNotIn("original", result)
+        self.assertEqual(self.read(), live)
+
+    def test_old_backups_are_isolated_and_validated_before_display(self):
+        self.write(self.doc)
+        history = self.output.parent / ".history"
+        history.mkdir()
+        backup = history / "main.0123456789abcdef.json"
+        prior = copy.deepcopy(self.doc)
+        prior["report"]["title"] = "功能上线前已经存在的备份"
+        backup.write_text(json.dumps(prior))
+        for filename in ("other.0123456789abcdef.json", "main.partial.json",
+                         "main.0123456789abcdef.draft", "main.0123456789abcdef.resolved"):
+            (history / filename).write_bytes(backup.read_bytes())
+        live = self.read()
+        self.assertEqual(len(live["versions"]), 1)
+        params = dict(path=str(self.repo), sha=self.sha, name="main", version=live["version"], **live["versions"][0])
+        route = "/api/guide/backup"
+        self.assertEqual(app.handle(route, params, "")["report"], prior["report"])
+        for invalid in (dict(tag="../other"), dict(tag="0000000000000000"),
+                        dict(name="../main"), dict(stamp="old"), dict(version="0"*64)):
+            with self.subTest(invalid=invalid), self.assertRaises(ReviewError):
+                app.handle(route, {**params, **invalid}, "")
+        prior["sources"][0]["lines"] = [900, 901]
+        backup.write_text(json.dumps(prior))
+        with self.assertRaises(ReviewError):
+            app.handle(route, {**params, "stamp":report.revision(backup)}, "")
+        backup.write_text("corrupt")
+        with self.assertRaises(ReviewError):
+            app.handle(route, {**params, "stamp":report.revision(backup)}, "")
+        self.assertEqual(self.read()["version"], live["version"])
+
     def test_end_to_end(self):
         self.write(self.doc)
         index = app.handle("/api/guides", dict(path=str(self.repo), sha=self.sha), "")

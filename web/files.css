@@ -2,6 +2,12 @@
 #reportBar { gap:8px 14px; padding:6px 0 }
 #reportBar .link { font-size:12px }
 #reportBar select { max-width:min(34%,295px) }
+#reportBar #reportVersions { max-width:min(100%,10em); color:#334f89 }
+.viewing-backup #reportBar #reportVersions { max-width:min(100%,275px) }
+#pastVersion { display:flex; align-items:center; gap:10px; flex-wrap:wrap }
+#pastVersion span { color:#89550c; background:#fff4da; padding:4px 8px; border-radius:6px; font-weight:600 }
+#pastVersion button { font-weight:600 }
+.viewing-backup :is(#mission,#describeFiles,#questionTools,#renameGuide,#deleteGuide,#inherit,#askDiff,#askLines) { display:none!important }
 #reportMenu { position:relative }
 #reportMenu summary { cursor:pointer; padding:5px 0 5px 5px; color:#506282 }
 #reportMenu>div { position:absolute; z-index:16; right:0; top:100%; display:grid; padding:6px; border-radius:10px; background:#fff; border:1px solid var(--line); box-shadow:0 10px 25px #27355520 }

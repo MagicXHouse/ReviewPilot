@@ -230,11 +230,53 @@ def read_bytes(target):
         raise ReviewError("未读到报告，请检查文件路径。") from exc
 
 
+BACKUP_TAG = re.compile(r"[0-9a-f]{16}")
+
+
+def report_versions(target):
+    """List pre-update backups without parsing all past documents on every open."""
+    history = target.parent / ".history"
+    versions = []
+    try:
+        if not history.is_dir() or history.resolve() != history:
+            return []
+        prefix = target.stem + "."
+        for path in history.glob(prefix + "*.json"):
+            tag = path.stem[len(prefix):]
+            if path.name != prefix + tag + ".json" or not BACKUP_TAG.fullmatch(tag):
+                continue
+            with suppress(OSError, RuntimeError):
+                if path.is_file() and path.resolve() == path:
+                    stat = path.stat()
+                    versions.append(dict(tag=tag, time=stat.st_mtime_ns // 1_000_000,
+                                         stamp=revision(path)))
+    except (OSError, RuntimeError):
+        pass  # History can be unavailable without affecting the published report.
+    return sorted(versions, key=lambda v: (v["time"], v["tag"]), reverse=True)
+
+
+def load_backup(path, head, name, version, tag, stamp):
+    root = repository(path)
+    target = location(root, head, name)
+    require(BACKUP_TAG.fullmatch(tag), "历史版本编号无效。")
+    backup = target.parent / ".history" / f"{name}.{tag}.json"
+    require(backup.resolve() == backup and backup.is_file() and revision(backup) == stamp,
+            "该历史版本已变化或不存在，请刷新报告。")
+    current = read_bytes(target)
+    require(hashlib.sha256(current).hexdigest() == version, "当前报告已更新，请刷新后再选择历史版本。")
+    # A backup owns its claims, Git references and snippets. Never replay its question receipt.
+    data = verify_report(root, head, read_bytes(backup))
+    require(data["snapshot"] == decode_report(current)["snapshot"], "历史版本与当前报告的比较范围不一致。")
+    data["backup"] = tag
+    return data
+
+
 def load_report(path, head, name):
     root = repository(str(path))
     target = location(root, head, name)
     raw = read_bytes(target)
     data = verify_report(root, head, raw)
+    data["versions"] = report_versions(target)
     origin = polish_origin(target, raw)
     if origin:
         _, source, original = origin

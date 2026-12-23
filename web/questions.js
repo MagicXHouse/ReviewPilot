@@ -47,8 +47,37 @@ function questionBatch(items, rewrite, version) {
       sourceVersion:q.version,reportChanged:q.version!==version};
     if (q.part==="overall") return {...item,part:q.part,base:q.base,head:q.head,compareMode:q.compareMode};
     return {...item,quote:q.quote,pageId:q.pageId,blockId:q.blockId,claimId:q.claimId,
+      ...(q.figure && {figure:q.figure}),
+      ...(q.part==="appendix" && {part:q.part,appendixId:q.appendixId,term:q.term}),
       ...(q.path && {path:q.path,previous:q.previous,part:q.part,head:q.head,base:q.base,ranges:q.ranges})};
   });
+}
+
+// Repeated values such as “0” need a location within the figure as well as a quote.
+function figurePosition(element) {
+  const cell = element.closest(".claim-table td,.claim-table th");
+  if (cell) {
+    const table = cell.closest("table"), row = cell.parentElement;
+    const header = table.tHead.rows[0].cells[cell.cellIndex].textContent;
+    return {type:"table",row:row.rowIndex,column:cell.cellIndex+1,header};
+  }
+  const node = element.closest(".flow-node");
+  if (node) {
+    const flow = node.closest(".claim-flow");
+    const step = node.closest(".claim-flow > li");
+    const position = {type:"flow",step:[...flow.children].indexOf(step)+1};
+    const branches = node.closest(".flow-branches");
+    if (branches) position.branch = [...branches.children].indexOf(node.parentElement)+1;
+    return position;
+  }
+}
+
+function figureLabel(figure) {
+  if (figure.type==="table") {
+    const row = figure.row ? "第 "+figure.row+" 行" : "表头";
+    return row+" · 第 "+figure.column+" 列（"+figure.header+"）";
+  }
+  return "步骤 "+figure.step+(figure.branch ? " · 分支 "+figure.branch : "");
 }
 
 // Diff rows have independent line numbers. A selection may straddle a replacement or several hunks.
@@ -103,7 +132,7 @@ const readingQuestions = (() => {
     for (let node=walker.nextNode(); node; node=walker.nextNode()) {
       const parent = node.parentElement;
       if (!lines && parent.closest("button:not(.term),a,.badge,[hidden]")) continue;
-      const block = lines ? parent : parent.closest("p,h2,h3,li,td,summary,pre") || parent;
+      const block = lines ? parent : parent.closest("p,h2,h3,li,td,th,summary,pre") || parent;
       if (group && group!==block) text += "\n";
       group = block;
       spans.push({node,start:text.length,end:text.length+node.length});
@@ -186,6 +215,11 @@ const readingQuestions = (() => {
     pending = {...place,...anchor,version:current.shownVersion,understood:false,
       claimId:parent.closest("[data-claim]")?.dataset.claim,
       blockId:parent.closest("[data-block]")?.dataset.block};
+    const figure = figurePosition(parent);
+    if (figure) {
+      pending.figure = figure;
+      pending.location += " · "+figureLabel(figure);
+    }
     if (place.view==="diff") {
       const code = area===$("code");
       pending.part = code ? "code" : "description";
@@ -319,7 +353,7 @@ const readingQuestions = (() => {
     const cards = $("questionCards");
     cards.replaceChildren();
     const open = active();
-    if (!open.length) cards.append(el("p","点「整体提问」直接问这次改动。想问具体内容时，选中摘要、修改说明或代码，点「添加疑问」。","questions-empty"));
+    if (!open.length) cards.append(el("p","点「整体提问」直接问这次改动。想问具体内容时，选中摘要、附录、修改说明或代码，点「添加疑问」。","questions-empty"));
     for (const item of open) {
       const card = el("section",undefined,"question-card");
       const heading = "#"+item.number+"　"+item.location;
@@ -424,7 +458,7 @@ const readingQuestions = (() => {
   return {bind,show,addOverall,storageChanged};
 })();
 
-const questionSources = {overall:"整体疑问",summary:"AI 摘要",description:"修改说明",code:"代码"};
+const questionSources = {overall:"整体疑问",summary:"AI 摘要",appendix:"附录与术语",description:"修改说明",code:"代码"};
 const questionStates = {waiting:"待解答",understood:"已理解",rewritten:"已改写",archived:"手动归档"};
 
 function overallLocation(item) {

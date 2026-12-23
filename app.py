@@ -17,6 +17,8 @@ WEB = Path(__file__).resolve().parent / "web"
 ASSETS = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
           "/style.css": ("style.css", "text/css"), "/reader.css": ("reader.css", "text/css"),
           "/preferences.js": ("preferences.js", "text/javascript"),
+          "/appendices.js": ("appendices.js", "text/javascript"),
+          "/appendices.css": ("appendices.css", "text/css"),
           "/reader.js": ("reader.js", "text/javascript"),
           "/lookup.js": ("lookup.js", "text/javascript"),
           "/questions.js": ("questions.js", "text/javascript"),

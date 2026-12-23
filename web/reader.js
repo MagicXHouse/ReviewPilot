@@ -147,7 +147,7 @@ const reader = (() => {
     if (!terms) return;
     const {words,pattern} = terms;
     // Never change source text, paths, controls or code selection.
-    for (const p of root.querySelectorAll("p, .question, td")) {
+    for (const p of root.querySelectorAll("p, .question, td, th, .flow-node strong")) {
       if (p.closest("button, a, pre, code, summary")) continue;
       const seen = new Set();
       for (const text of [...p.childNodes]) {
@@ -158,7 +158,8 @@ const reader = (() => {
           const word = match[0], entry = words.get(word);
           if (seen.has(entry)) continue;
           seen.add(entry);
-          const term = button(word,()=>showTerm(term,entry),"term");
+          const term = button(word,()=>appendices.open("term/"+entry.term),"term");
+          term.setAttribute("aria-label",word+"，查看术语解释");
           term.onmouseenter = term.onfocus = ()=>showTerm(term,entry);
           term.onmouseleave = ()=>{ if (activeTerm===term && document.activeElement!==term) hideTerm(); };
           term.onblur = ()=>{ if (activeTerm===term) hideTerm(); };
@@ -169,10 +170,9 @@ const reader = (() => {
       }
     }
   }
-  $("terms").onclick = ()=>{
-    $("definitions").replaceChildren(...displayed.report.glossary.map(definition));
-    $("dictionary").showModal();
-  };
+  let underlyingSelection;
+  const appendices = createAppendices({button,definition,briefText,annotate,hideTerm,showQuestions,
+    resume:()=>underlyingSelection && readingQuestions.show(...underlyingSelection)});
   document.addEventListener("keydown",e=>{ if (e.key==="Escape") hideTerm(); });
   document.addEventListener("pointerdown",e=>{ if (e.target!==activeTerm && !$("termTip").contains(e.target)) hideTerm(); });
   document.addEventListener("scroll",e=>{ if (e.target!==$("termTip")) hideTerm(); },true);
@@ -187,8 +187,8 @@ const reader = (() => {
       document.body.classList.remove("viewing-backup");
       editions = displayed = null;
     }
-    $("dictionary").close();
-    $("terms").hidden = !documentData?.report.glossary?.length;
+    underlyingSelection = null;
+    appendices.bind(null);
     $("inherit").hidden = !documentData;
     $("historyPicker").close();
   }
@@ -219,6 +219,7 @@ const reader = (() => {
     $("changeCommit").hidden = true;
   }
   function displayReport() {
+    appendices.close(false);
     const guide = view==="guide", diff = view==="diff", history = view==="history";
     $("guideTab").setAttribute("aria-pressed",String(guide));
     $("diffTab").setAttribute("aria-pressed",String(diff));
@@ -228,6 +229,7 @@ const reader = (() => {
     $("guide").hidden = !guide;
     $("diff").hidden = !diff;
     $("questionHistory").hidden = !history;
+    $("readingBody").hidden = history;
     $("mission").hidden = history;
     $("analyzeHistory").hidden = !history;
     document.body.classList.toggle("reading",!diff);
@@ -624,7 +626,8 @@ const reader = (() => {
     terms = indexTerms(next.report.glossary);
     evidence = new Map(data.sources.map(s=>[s.id,s]));
     claims = new Map(next.report.claims.map(c=>[c.id,c]));
-    $("terms").hidden = !next.report.glossary?.length;
+    underlyingSelection = null;
+    appendices.bind(next.report);
     document.body.classList.toggle("viewing-backup",past);
     $("pastVersion").hidden = !past;
     const picker = $("reportVersions");
@@ -679,7 +682,10 @@ const reader = (() => {
   function jumpToQuestion(item) {
     if (editions?.polished && item.part!=="code") {
       const saved = [editions.original,editions.polished].find(v=>v.version===item.version);
-      if (saved) selectEdition(saved);
+      if (saved && saved!==displayed) switchEdition(saved);
+    }
+    if (item.view==="appendix" && documentData) {
+      return appendices.open(item.pageId);
     }
     if (item.view==="diff") return !!changedFiles.openPath(item.path);
     if (item.view!=="guide" || !documentData) return false;
@@ -688,7 +694,9 @@ const reader = (() => {
   }
   function showQuestions(root,place) {
     if (displayed?.backup) return readingQuestions.show(null);
-    readingQuestions.show(root,{...place,commitTitle:snapshot.title,style:displayed?.report.style},displayed?.version);
+    const selection = [root,{...place,commitTitle:snapshot.title,style:displayed?.report.style},displayed?.version];
+    if (place.view!=="appendix") underlyingSelection = selection;
+    readingQuestions.show(...selection);
   }
   $("askOverall").onclick = $("askOverallFromList").onclick = ()=>{
     const snap = documentData?.snapshot;
@@ -700,6 +708,7 @@ const reader = (() => {
   };
   function showFile(file) {
     if (view!=="diff") return;
+    appendices.close(false);
     $("fileNote").scrollTop = 0;
     $("diffTools").hidden = true;
     $("fileNote").hidden = !file;
@@ -712,6 +721,8 @@ const reader = (() => {
     bar.replaceChildren(el("b","修改说明"));
     if (record?.description) {
       note.append(el("p",record.description));
+      if (record.appendices) note.append(appendices.links(record.appendices));
+      annotate(note);
       if (record.note) note.append(el("p",record.note,"legacy-note"));
       const read = chapterStatus(marks,id).read;
       const toggle = button(read ? "✓ 已读" : "标为已读",()=>{
@@ -748,7 +759,14 @@ const reader = (() => {
         focus:c.text,refs:c.refs,materials:source ? [...new Set([...materials,source])] : materials
       })));
     }
-    return text;
+    if (!c.table && !c.flow && !c.appendices) return text;
+    const block = el("div",undefined,"claim-content");
+    block.dataset.claim = id;
+    block.append(text);
+    if (c.table) block.append(claimTable(c.table));
+    if (c.flow) block.append(claimFlow(c.flow));
+    if (c.appendices) block.append(appendices.links(c.appendices));
+    return block;
   }
   function renderBrief(section, brief) {
     const examples = briefExamples(brief);
@@ -1071,7 +1089,7 @@ const reader = (() => {
       const kind = options.value;
       const creating = kind==="create";
       const polishing = kind==="polish";
-      const customize = general || inheriting || kind==="files";
+      const customize = general || inheriting || kind==="files" || !!questions;
       const profile = readProfile();
       if (lastKind!==kind) {
         lastKind = kind;
@@ -1111,7 +1129,7 @@ const reader = (() => {
       }
       if (customize) {
         instruction.push(preferenceInstructions(profile,prompts.preferences));
-        if (kind!=="files" && !(polishing && scope.value==="files")) {
+        if (!questions && kind!=="files" && !(polishing && scope.value==="files")) {
           instruction.push("请将摘要风格 report.style 填为 "+quote(profile.style)+"。");
         }
       }

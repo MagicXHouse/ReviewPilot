@@ -372,6 +372,12 @@ def polish_structure(raw, scope):
             ids.update(body["lead"])
             if "background" in body:
                 body["background"].pop("scenario")
+        for appendix in body.get("appendices", []):
+            ids.update(appendix["claims"])
+        for term in body.get("glossary", []):
+            term.pop("definition")
+            if "example" in term:
+                term["example"] = ""
         if brief := body.get("brief"):
             for item in brief["plan"]:
                 item.pop("label")

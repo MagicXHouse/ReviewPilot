@@ -30,6 +30,14 @@
 
 正文可在 JSON 字符串中用 `\n\n` 分段。按实际需要组织方案、场景和取舍。plan、examples、decisions 中没有适用内容的数组填 `[]`，避免虚构做法或例子。brief 中每项的结论必须有依据。旧版单个 `brief.example` 对象仍可使用，不能与 `brief.examples` 同时出现。仅润色时沿用原结构，保留每个场景和出处。可选 glossary 为词条数组，每个词条包含 term、definition，可加 example 和 aliases。术语会在摘要里标注。
 
+## 附录、术语和图表
+
+- `report.appendices` 可选。每项如 `{"id":"prices","category":"测试场景","title":"门槛两侧的结账结果","claims":["cases"]}`。分类按内容命名，目录自动分组。claims 按展示顺序填已有结论 ID，附录 ID 唯一，条目内不重复引用。附录内容同样通过结论的 refs 提供依据。
+- 正文或附录结论、文件说明可加 `"appendices":["prices"]`，显示以条目标题命名的跳转。术语可加单个 `"appendix":"prices"`。术语名与 aliases 会在正文和文件说明中自动匹配。位置变更时保持稳定的 ID 和术语名。
+- 任一有依据的结论均可带表格或流程。text 写读图要点，数据和标签用纯文本，不要把表格写进 text。表格如 `"table":{"columns":["订单金额","是否打折"],"rows":[["100 元","是"]]}`。每行的单元格数量与表头一致，数字也用带单位的字符串。
+- 顺序流程如 `"flow":[{"label":"提交订单","detail":"读取订单金额"},{"label":"判断是否满额","branches":[{"label":"低于门槛","detail":"按原价"},{"label":"达到门槛","detail":"打折"}]}]`。步骤至少两个，每个步骤的 detail 可选。可选 branches 表示该步之后的多个分支，各分支写 label 和可选 detail。若有下一步，则各分支汇合后继续。图表与文字共用结论依据，假设和实测要区分。
+- 以上字段可省略，旧报告无需迁移。完整可运行示例见 [minimal.json](minimal.json)。
+
 ## 文件修改说明
 
 新报告每项填写 path、description、priority、reason。修改说明可分段，单独读也能明白它在方案中的作用。路径必须唯一，重命名取新路径，删除取旧路径。使用 Git 的完整清单，包括未预览或被截断的文件。只按可核实的证据描述。

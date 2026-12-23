@@ -49,9 +49,6 @@
 .term { display:inline; white-space:normal; font:inherit; color:#2754b2; text-decoration:underline dotted #7898df; text-underline-offset:4px; cursor:help; border-radius:2px }
 .term:is(:hover,:focus-visible) { background:#e8f0ff; color:#1642ae }
 #termTip { position:fixed; z-index:20; width:min(350px,calc(100vw - 24px)); max-height:45dvh; overflow:auto; background:white; padding:14px 17px; border:1px solid #c6d6f4; border-radius:11px; box-shadow:0 8px 28px #213f7329 }
-#dictionary { width:min(620px,94vw); max-height:80dvh }
-#dictionary h2 { position:sticky; top:-24px; margin:-24px -24px 0; padding:18px 24px; background:white; border-bottom:1px solid var(--line) }
-#definitions .term-definition { padding:15px 0; border-bottom:1px solid var(--line) }
 .term-definition { font-size:14px; line-height:1.65; overflow-wrap:anywhere }
 .term-definition small { margin-left:8px; font:12px var(--mono); color:var(--muted) }
 .term-definition p { margin:4px 0 0; color:#354971; font-size:14px }

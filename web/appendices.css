@@ -1,0 +1,51 @@
+#readingBody { flex:1; min-height:0; min-width:0; position:relative; display:flex; flex-direction:column }
+#terms { color:#3459b4; font-weight:600 }
+#terms[aria-expanded=true] { color:#153dae; text-decoration:underline }
+#appendixLayer { position:absolute; inset:0; display:flex; justify-content:flex-end; z-index:18; background:#24355812; border-radius:12px }
+#appendixPanel { min-width:0; width:min(100%,600px); background:white; border:1px solid #ced8ea;
+  border-radius:12px; box-shadow:-10px 8px 30px #18326818; display:flex; flex-direction:column; overflow:hidden }
+.appendix-bar { display:flex; align-items:center; gap:12px; padding:10px 14px 10px 20px; border-bottom:1px solid var(--line) }
+#closeAppendix { margin-left:auto }
+#appendixCategory { color:#546b91; font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+#appendixContent { flex:1; min-height:0; overflow:auto; padding:20px 22px 32px; overscroll-behavior:contain;
+  font-size:15px; line-height:1.75; overflow-wrap:anywhere; color:#334563; outline:none }
+#appendixContent h2,#appendixContent .term-definition>b { display:block; font-size:19px; color:var(--ink); line-height:1.5 }
+#appendixContent p { white-space:pre-line }
+#appendixContent>*+* { margin-top:16px }
+#appendixContent .term-definition { font-size:15px }
+#appendixContent .term-definition p { margin-top:12px }
+#appendixContent .term-example { background:#f3f7ff; padding:10px 14px }
+.appendix-group { display:flex; flex-wrap:wrap; gap:8px }
+.appendix-group h3 { width:100%; margin:0; font-size:14px; color:var(--ink) }
+.appendix-links { display:flex; flex-wrap:wrap; margin:9px 0 4px; gap:6px }
+.appendix-link,.index-link { padding:5px 10px; background:#eef3ff; color:#3055ad; font-size:13px; text-align:left;
+  line-height:1.55; white-space:normal; overflow-wrap:anywhere; max-width:100%; border:1px solid #dce5fa }
+.index-link { font-size:14px; padding:7px 12px; background:#f7f9fd }
+.appendix-link:hover,.index-link:hover { background:#e3ecff; border-color:#b6caff; color:#1f47b2 }
+.claim-content { min-width:0 }
+.summary-content .claim-content+p,.summary-content p+.claim-content { margin-top:12px }
+.claim-table { margin:12px 0; border:1px solid #d8e2f2; border-radius:9px; max-width:100%; overflow:auto }
+.claim-table table { border-spacing:0; width:100%; text-align:left; font-size:14px; line-height:1.6 }
+.claim-table :is(td,th) { text-align:left; padding:9px 12px; min-width:5.5em; white-space:pre-line;
+  vertical-align:top; overflow-wrap:anywhere; border-bottom:1px solid #e6ebf4 }
+.claim-table th { background:#edf3fe; color:#304f83; font-weight:600 }
+.claim-table tbody tr:last-child td { border-bottom:0 }
+.claim-table tbody tr:nth-child(even) { background:#f8faff }
+.claim-table tbody tr:hover { background:#eff7ff }
+.claim-table td:first-child:nth-last-child(2) { overflow-wrap:break-word }
+.claim-table td:first-child { color:#264878; font-weight:550 }
+.claim-flow,.flow-branches { display:grid; list-style:none; margin:14px 0; padding:0; gap:24px; font-size:14px }
+.claim-flow li { position:relative; min-width:0 }
+.flow-node { display:flex; align-items:baseline; gap:4px 15px; flex-wrap:wrap; padding:10px 14px;
+  background:#f3f7ff; border:1px solid #d5e2f8; border-radius:9px; white-space:pre-line; line-height:1.6 }
+.flow-node strong { color:#2d5098; font-weight:600 }
+.flow-node p { flex:1 1 14em }
+.flow-branches { margin:24px 0 0; grid-template-columns:repeat(auto-fit,minmax(min(164px,100%),1fr)); gap:24px 10px }
+.flow-branches .flow-node { height:100%; background:#f0f9f8; border-color:#c7e7df }
+.flow-branches strong { color:#14695f }
+.claim-flow li+li:before,.flow-branches li:before { content:"↓"; position:absolute; top:-24px; line-height:24px;
+  text-align:center; width:100%; font-size:18px; color:#5a7cbf }
+@media (max-width:650px) {
+  #appendixContent { padding:14px }
+  .claim-table :is(td,th) { padding:7px 9px; font-size:13px }
+}

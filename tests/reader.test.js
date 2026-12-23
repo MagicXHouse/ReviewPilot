@@ -10,6 +10,7 @@ const events = {addEventListener(){}};
 const context = {$:()=>({}),setTimeout(){},document:events,window:events,structuredClone};
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../web/questions.js"),"utf8"),context);
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../web/preferences.js"),"utf8"),context);
+vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../web/appendices.js"),"utf8"),context);
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../web/reader.js"),"utf8"),context);
 const {chapterStatus,indexTerms} = context;
 
@@ -248,6 +249,50 @@ test("local materials stay optional and have task-specific verification instruct
     assert.ok(action.includes(focus));
     assert.ok(!context.materialInstructions(items.slice(1),prompts,kind).join("\n").includes("需求.md"));
   }
+});
+
+test("figure selections keep row and column or branch in both task types",()=>{
+  const table={type:"table",row:2,column:3,header:"实际更新"};
+  const flow={type:"flow",step:5,branch:2};
+  assert.match(context.figureLabel(table),/第 2 行.*第 3 列.*实际更新/);
+  assert.equal(context.figureLabel(flow),"步骤 5 · 分支 2");
+  const q={location:"摘要",version:"v1",question:"这里怎么理解？",claimId:"load"};
+  const items=[{...q,number:1,quote:"5000",figure:table,understood:false},
+    {...q,number:2,quote:"计时",figure:flow,understood:true}];
+  assert.equal(context.questionBatch(items,false,"v1")[0].figure,table);
+  assert.equal(context.questionBatch(items,true,"v1")[0].figure,flow);
+});
+
+test("appendix and glossary targets remain distinct and travel with the exact question",()=>{
+  const entries = context.appendixEntries({appendices:[{id:"batch",title:"合批过程",category:"原理",claims:["merge"]}],
+    glossary:[{term:"batch",definition:"一批",appendix:"batch"}]});
+  assert.equal(entries.get("appendix/batch").title,"合批过程");
+  assert.equal(entries.get("term/batch").word.appendix,"batch");
+  assert.equal(context.appendixEntries({}).size,0);
+  const prefix="rp:questions:D:/demo/";
+  const key=prefix+"a".repeat(40)+"/report";
+  const questions = [...entries].map(([pageId,entry],i)=>({view:"appendix",part:"appendix",pageId,
+    appendixId:entry.appendixId,term:entry.term,quote:"原文",number:i+1,location:entry.title,
+    version:"v1",understood:false,question:"什么意思？",claimId:i ? undefined : "merge"}));
+  const batch=context.questionBatch(questions,false,"v2");
+  assert.equal(batch[0].appendixId,"batch");
+  assert.equal(batch[0].claimId,"merge");
+  assert.equal(batch[1].term,"batch");
+  assert.equal(batch[1].reportChanged,true);
+  const storage={length:1,key:()=>key,getItem:()=>JSON.stringify(questions)};
+  const {entries:history}=context.historyEntries(storage,prefix);
+  assert.equal(context.filterHistory(history,{part:"appendix",query:""}).length,2);
+  assert.equal(context.filterHistory(history,{part:"summary",query:""}).length,0);
+});
+
+test("prompts explain when to use structured figures and where to integrate answers",()=>{
+  const p=JSON.parse(fs.readFileSync(path.join(__dirname,"../web/tasks.json"),"utf8"));
+  assert.match(p.create.reader,/原有能力.*缺口.*本次/);
+  for (const name of ["table","flow","glossary","appendices"]) assert.ok(p.create.brief.includes(name));
+  assert.match(p.answer.questions.action,/原编号.*整体疑问/);
+  assert.match(p.answer.questions.format,/appendixId.*term/);
+  assert.match(p.upgrade.questions.action,/正文.*glossary.*附录.*fileReviews/);
+  assert.match(p.clarity,/参数.*选择依据/);
 });
 
 test("glossary prefers the longest literal term and respects identifier boundaries",()=>{

@@ -71,6 +71,44 @@ class ContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ReviewError, "brief"):
             protocol.validate(doc)
 
+    def test_appendix_links_table_columns_and_flow_branches_are_checked(self):
+        doc = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+        body = doc["report"]
+        claims = {c["id"]: c for c in body["claims"]}
+        body["fileReviews"][0]["appendices"] = ["prices"]
+        protocol.validate(doc)
+        for item, key, invalid in [
+            (body, "appendices", body["appendices"] * 2),
+            (body["appendices"][0], "claims", ["missing"]),
+            (body["glossary"][0], "appendix", "missing"),
+            (body["fileReviews"][0], "appendices", ["missing"]),
+            (claims["rule"], "appendices", ["prices", "prices"]),
+            (claims["rule"], "appendices", ["missing"]),
+            (claims["cases"]["table"], "rows", [["100 元"]]),
+            (claims["rule"]["flow"][1], "branches", [{"label":"仅一个"}]),
+            (claims["rule"]["flow"][0], "label", "  "),
+        ]:
+            old = item[key]
+            with self.subTest(field=key), self.assertRaises(ReviewError):
+                item[key] = invalid
+                protocol.validate(doc)
+            item[key] = old
+
+    def test_appendix_polish_only_changes_explanatory_text(self):
+        doc = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+        body = doc["report"]
+        def structure(scope="summary"):
+            return report.polish_structure(json.dumps(doc), scope)
+        summary = structure()
+        files = structure("files")
+        cases = next(c for c in body["claims"] if c["id"] == "cases")
+        cases["text"] = "只有满额这一种结果变化。"
+        body["glossary"][0]["definition"] = "最低消费金额"
+        self.assertEqual(summary, structure())
+        self.assertNotEqual(files, structure("files"))
+        cases["table"]["rows"][0][0] = "199 元"
+        self.assertNotEqual(summary, structure())
+
     def test_summary_and_file_prose_can_explain_complex_cases_across_paragraphs(self):
         doc = json.loads(EXAMPLE.read_text(encoding="utf-8"))
         body = doc["report"]

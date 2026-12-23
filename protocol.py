@@ -33,8 +33,14 @@ def nullable(schema):
 ID = dict(type="string", pattern=r"^[A-Za-z0-9_-]{1,64}$")
 SHA = dict(type="string", pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 SIDE = one("base", "head")
+TABLE = obj(columns=many(text(160)), rows=many(many(prose())))
+FLOW_NODE = dict(label=text(160), **{"detail?": prose()})
+FLOW = many(obj(**FLOW_NODE, **{"branches?": many(obj(**FLOW_NODE), 2)}), 2)
+# A figure shares the claim's evidence, version and selection anchor.
 CLAIM = obj(id=ID, kind=one("fact", "derivation", "inference", "open"),
-            text=prose(), refs=many(ID, 0, 32), **{"materials?": many(text(700))})
+            text=prose(), refs=many(ID, 0, 32), **{"materials?": many(text(700)),
+            "table?": TABLE, "flow?": FLOW, "appendices?": many(ID)})
+APPENDIX = obj(id=ID, category=text(80), title=text(160), claims=many(ID))
 SOURCE = obj(id=ID, side=SIDE, path=text(700),
              lines=many(dict(type="integer", minimum=1), 2, 2),
              **{"kind?": one("source", "test", "doc", "config"), "blob?": SHA,
@@ -60,7 +66,7 @@ SHAPES = [obj(id=ID, type=one(name), **fields,
           for name, fields in BLOCKS.items()]
 BACKGROUND = obj(scenario=prose(), **{"scope?": text(160)})
 TERM = obj(term=text(48), definition=prose(),
-           **{"example?": prose(), "aliases?": many(text(48), 1, 5)})
+           **{"example?": prose(), "aliases?": many(text(48), 1, 5), "appendix?": ID})
 DESIGN = obj(problem=text(200), decision=ID, counterexample=ID, tradeoff=ID, **{"check?": ID})
 CONTEXT = obj(role=text(120), audience=text(120), **{"skipTo?": ID})
 PRIMER = obj(title=text(90), steps=many(obj(label=text(40), action=text(110)), 2, 5),
@@ -74,7 +80,7 @@ PAGE = obj(id=ID, title=text(100), question=text(350),
            kind=one("overview", "architecture", "guide", "risk", "detail"),
            blocks=many(dict(anyOf=SHAPES), 1, 8), **{"handoff?": text(160), "design?": DESIGN,
                                                     "context?": CONTEXT, "primer?": PRIMER})
-FILE_REVIEW = obj(path=text(700), **{"description?": prose(),
+FILE_REVIEW = obj(path=text(700), **{"description?": prose(), "appendices?": many(ID),
                   "priority?": one("high", "medium", "low"), "reason?": prose()})
 OVERVIEW = obj(background=ID, knowledge=many(ID, 0), interfaces=ID, impact=ID, verification=ID)
 READING_STEP = obj(pages=many(ID, 1, 80), bridge=text(160))
@@ -90,7 +96,7 @@ REPORT = obj(type=one("report"), title=text(160), lead=many(ID, 1, 10),
              claims=many(CLAIM, 1, 640), pages=many(PAGE, 0, 80),
              **{"style?": one(*REPORT_STYLES), "background?": BACKGROUND, "glossary?": many(TERM, 1, 80), "revision?": REVISION},
              **{"fileReviews?": many(FILE_REVIEW, 0, 5000), "readingPath?": many(READING_STEP, 1, 6),
-                "brief?": BRIEF, "overview?": OVERVIEW},
+                "brief?": BRIEF, "overview?": OVERVIEW, "appendices?": many(APPENDIX, 0)},
              gaps=many(obj(target=ID, reason=prose(), next=prose()), 0))
 SCHEMA = obj(schemaVersion=one("1.0"),
              snapshot=obj(head=SHA, base=nullable(SHA),
@@ -209,10 +215,30 @@ def validate(data):
     for cid, c in claims.items():
         for ref in c["refs"]:
             source(ref, cid)
+        if "table" in c:
+            table = c["table"]
+            require(all(len(row) == len(table["columns"]) for row in table["rows"]),
+                    f"{cid}.table 每行需要与表头列数一致。")
+        if "table" in c or "flow" in c:
+            require(c["refs"], f"{cid} 的图表需要引用依据。")
         if c["kind"] == "open":
             require(cid in gaps, f"{cid} 待确认，须添加对应 gap。")
         else:
             require(c["refs"], f"{cid} 没有引用依据。")
+    appendices = indexed(report.get("appendices", []), "appendices")
+    for aid, appendix in appendices.items():
+        refs = appendix["claims"]
+        require(len(set(refs)) == len(refs), f"附录 {aid} 中存在重复结论。")
+        for ref in refs:
+            claim(ref, f"附录 {aid}")
+    for entry in report.get("glossary", []):
+        if "appendix" in entry:
+            require(entry["appendix"] in appendices, f"术语 {entry['term']} 引用了不存在的附录。")
+    for owner in [*claims.values(), *report.get("fileReviews", [])]:
+        links = owner.get("appendices", [])
+        require(len(set(links)) == len(links), "appendices 存在重复跳转。")
+        for aid in links:
+            require(aid in appendices, f"引用了不存在的附录 {aid}。")
     for ref in report["lead"]:
         claim(ref, "lead")
     if overview:

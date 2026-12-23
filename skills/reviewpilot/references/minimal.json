@@ -88,6 +88,14 @@
       {
         "id": "rule",
         "kind": "fact",
+        "appendices": ["prices"],
+        "flow": [
+          {"label": "读取订单金额"},
+          {"label": "与门槛比较", "branches": [
+            {"label": "低于门槛", "detail": "按原价"},
+            {"label": "达到或超过门槛", "detail": "打折"}
+          ]}
+        ],
         "text": "结账时比较订单金额和活动门槛。以前只有金额更高才通过，现在相等也通过。",
         "refs": [
           "old",
@@ -140,6 +148,16 @@
         ]
       },
       {
+        "id": "cases",
+        "kind": "derivation",
+        "text": "假设门槛为 100 元，只在恰好满额时结果不同。",
+        "table": {
+          "columns": ["订单金额", "修改前", "修改后"],
+          "rows": [["99 元", "原价", "原价"], ["100 元", "原价", "打折"], ["101 元", "打折", "打折"]]
+        },
+        "refs": ["old", "new"]
+      },
+      {
         "id": "proof",
         "kind": "derivation",
         "text": "以上结果按金额条件推演，尚未运行结账测试。",
@@ -147,6 +165,22 @@
           "old",
           "new"
         ]
+      }
+    ],
+    "glossary": [
+      {
+        "term": "门槛",
+        "definition": "订单获得折扣所需达到的金额。",
+        "example": "活动写满 100 元，刚好 100 元也应算满额。",
+        "appendix": "prices"
+      }
+    ],
+    "appendices": [
+      {
+        "id": "prices",
+        "category": "测试场景",
+        "title": "门槛两侧的结账结果",
+        "claims": ["cases"]
       }
     ],
     "pages": [],

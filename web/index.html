@@ -7,10 +7,11 @@
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/reader.css">
   <link rel="stylesheet" href="/files.css">
+  <link rel="stylesheet" href="/appendices.css">
   <script defer src="/app.js"></script>
-
   <script defer src="/questions.js"></script>
   <script defer src="/preferences.js"></script>
+  <script defer src="/appendices.js"></script>
   <script defer src="/reader.js"></script>
   <script defer src="/lookup.js"></script>
   <script defer src="/files.js"></script>
@@ -104,6 +105,7 @@
               <option value="">全部来源</option>
               <option value="overall">整体疑问</option>
               <option value="summary">AI 摘要</option>
+              <option value="appendix">附录与术语</option>
               <option value="description">修改说明</option>
               <option value="code">代码</option>
             </select>
@@ -134,6 +136,7 @@
               <span>历史版本 · 只读</span>
               <button id="backToLatest" class="link">返回当前版本</button>
             </div>
+            <button id="terms" class="link" aria-expanded="false" aria-controls="appendixPanel" hidden>附录</button>
             <div id="questionTools" hidden>
               <button id="askOverall" class="link" title="无需选中文字，直接针对整体提问">＋ 整体提问</button>
               <button id="questions" class="link" title="查看、解答和归档疑问">阅读疑问 <span id="questionCount">0</span></button>
@@ -142,7 +145,6 @@
               <summary>更多操作</summary>
               <div>
                 <button id="renameGuide" class="link" hidden>重命名报告</button>
-                <button id="terms" class="link" hidden>术语表</button>
                 <button id="inherit" class="link" hidden>继承旧报告</button>
                 <button id="reloadGuide" class="link">刷新报告</button>
                 <button id="deleteGuide" class="link" hidden>删除报告</button>
@@ -150,6 +152,7 @@
             </details>
         </div>
         <div id="guideError" role="alert" hidden></div>
+        <div id="readingBody">
         <section id="guide" hidden>
           <article id="summary" aria-label="AI 摘要" tabindex="0" hidden></article>
 
@@ -180,6 +183,18 @@
           </section>
           <div id="code" tabindex="0" aria-label="Git 差异"></div>
         </section>
+        <div id="appendixLayer" hidden>
+          <section id="appendixPanel" aria-label="本文附录">
+            <div class="appendix-bar">
+              <button id="appendixBack" class="link" hidden>‹ 返回</button>
+              <button id="appendixIndex" class="link">附录目录</button>
+              <span id="appendixCategory"></span>
+              <button id="closeAppendix" class="icon" aria-label="关闭附录" title="关闭附录 (Esc)"><i data-icon="close"></i></button>
+            </div>
+            <article id="appendixContent" tabindex="-1"></article>
+          </section>
+        </div>
+        </div>
       </section>
     </main>
   </div>
@@ -233,10 +248,6 @@
   <dialog id="historyPicker" aria-labelledby="historyTitle">
     <h2 id="historyTitle">继承旧报告<button class="icon" data-close aria-label="关闭"><i data-icon="close"></i></button></h2>
     <div id="historyBody"></div>
-  </dialog>
-  <dialog id="dictionary" aria-labelledby="dictionaryTitle">
-    <h2 id="dictionaryTitle">本报告的术语<button class="icon" data-close aria-label="关闭"><i data-icon="close"></i></button></h2>
-    <div id="definitions"></div>
   </dialog>
   <div id="textActions" hidden>
     <button id="addQuestion">＋ 添加疑问</button>

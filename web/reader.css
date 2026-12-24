@@ -282,7 +282,8 @@
 .question-filters { margin-top:17px; flex-wrap:wrap }
 .question-filters .field { flex:1 1 220px }
 .question-filters select { border:1px solid #d9e0ec; background:white; padding:0 10px; height:39px; font-size:13px; border-radius:8px }
-.question-totals { justify-content:space-between; min-height:46px; color:var(--muted); font-size:13px }
+.question-totals { flex-wrap:wrap; min-height:46px; color:var(--muted); font-size:13px }
+.question-totals > span { margin-right:auto }
 #historyRecords { flex:1; min-height:0; overflow:auto; scrollbar-width:thin; padding:0 5px 14px 0 }
 .history-empty { padding:30px; color:#536581; background:#f6f9ff; border:1px solid #e3ebfb; border-radius:12px }
 .history-empty h2 { color:var(--ink); margin-bottom:7px; font-size:17px }
@@ -308,7 +309,8 @@
 .history-passage { padding:0 17px 13px; color:#5c6d89; font-size:13px; overflow-wrap:anywhere }
 .history-passage blockquote { padding:10px 14px; border-left:3px solid #a2b8e5; margin:9px 0; background:#f6f8fc; color:#364764; line-height:1.65; white-space:pre-wrap; max-height:28dvh; overflow:auto }
 .history-answer { padding:6px 0 16px; margin-bottom:10px; border-bottom:1px solid var(--line) }
-.history-answer > div { display:flex; align-items:center; justify-content:space-between; margin-bottom:6px; color:#117155 }
+.history-answer > div:first-child { display:flex; align-items:center; justify-content:space-between; margin-bottom:6px; color:#117155 }
+.history-answer p+p { margin-top:1em }
 .history-answer p { margin:0; color:var(--ink); font-size:15px; line-height:1.8; white-space:pre-wrap }
 .history-foot { justify-content:space-between; font-size:12px }
 .history-foot button { color:#a43a36 }

@@ -521,6 +521,122 @@ test("answers belong to one report and question, stay searchable after archiving
   assert.deepEqual(JSON.parse(data.get(prefix+head+"/two")),[q]);
 });
 
+test("bulk answers fill only matching blanks and leave the history state intact",()=>{
+  const data=memoryStorage(), prefix="rp:questions:repo/", head="a".repeat(40), key=prefix+head+"/main";
+  const a={number:1,question:"数据在哪？",quote:"位置",archivedAt:40,rewritten:true,createdAt:20};
+  const b={number:2,question:"下一步？",part:"overall",understood:true,batch:"abc",createdAt:31};
+  const c={number:3,question:"手写？",quote:"x",answer:"我的回答"};
+  data.set(key,JSON.stringify([a,b,c]));
+  const other="rp:questions:other/"+head+"/main";
+  data.set(other,JSON.stringify([a]));
+  const history=()=>context.historyEntries(context.localStorage,prefix).entries;
+  const rows=context.unansweredRows(history());
+  assert.equal(rows.length,2);
+  const records=rows.map(row=>({...row,answer:"  内容\n\n"+row.number+"  ",savedAt:90}));
+  records.push({head,question:c.question,answer:"替换",savedAt:90});
+  const fill=()=>context.importAnswers(context.localStorage,prefix,records);
+  assert.equal(fill().added,2);
+  assert.equal(fill().added,0);
+  assert.deepEqual(JSON.parse(data.get(key)),[{...a,answer:"内容\n\n1"},{...b,answer:"内容\n\n2"},c]);
+  assert.deepEqual(JSON.parse(data.get(other)),[a]);
+  assert.equal(context.unansweredRows(history()).length,0);
+  assert.equal(context.filterHistory(history(),{query:"内容",status:"rewritten"}).length,1);
+  data.set(key,JSON.stringify([{...a,answerClearedAt:99},{...b,question:"改题"},c]));
+  assert.equal(fill().added,0);
+});
+
+test("bulk answers reject duplicates, wrong versions and newly recreated questions",()=>{
+  const data=memoryStorage(), prefix="repo/", head="b".repeat(40), key=prefix+head+"/one";
+  const q={number:5,question:"谁？",part:"code",quote:"model",createdAt:25};
+  const answer={head,question:q.question,answer:"模型",savedAt:50};
+  const fill=(...replies)=>context.importAnswers(context.localStorage,prefix,replies);
+  data.set(key,JSON.stringify([q]));
+  data.set(prefix+head+"/two",JSON.stringify([{...q,answer:"原答案"}]));
+  assert.equal(fill(answer).ambiguous,1);
+  const exact={...answer,report:"one",number:5};
+  for (const changes of [{quote:"不同原文"},{number:6},{createdAt:27},{head:"c".repeat(40)},
+                         {part:"summary"},{savedAt:10},{question:"谁"}]) {
+    assert.equal(fill({...exact,...changes}).added,0);
+  }
+  assert.equal(fill(answer,exact,{...exact,answer:"冲突"}).added,0);
+  assert.equal(fill(exact).added,1);
+  assert.equal(JSON.parse(data.get(key))[0].answer,answer.answer);
+  data.delete(key);
+  assert.equal(fill(exact).added,0);
+  assert.ok(!data.has(key));
+});
+
+test("bulk import rechecks storage and reports unavailable writes",()=>{
+  const data=memoryStorage(), store=context.localStorage, prefix="repo/", head="a".repeat(40);
+  const q={number:1,question:"谁？",part:"overall"};
+  const row={head,question:q.question,answer:"模型",savedAt:2};
+  data.set(prefix+head+"/one",JSON.stringify([q]));
+  store.setItem=()=>{throw new Error("quota");};
+  assert.equal(context.importAnswers(store,prefix,[row]).failed,1);
+  let reads=0;
+  store.getItem=()=>JSON.stringify([++reads===1 ? q : {...q,answer:"已手工回答"}]);
+  store.setItem=()=>assert.fail("must not overwrite newer answer");
+  assert.equal(context.importAnswers(store,prefix,[row]).failed,1);
+});
+
+test("manual import validates the whole file and keeps answer timestamps",()=>{
+  const row = {head:"f".repeat(40),report:"report",question:"哪里",answer:"这里",part:"summary"};
+  const parse = (...rows)=>context.parseAnswerFile(JSON.stringify(rows),100);
+  assert.equal(parse(row)[0].savedAt,100);
+  assert.equal(parse({...row,savedAt:35})[0].savedAt,35);
+  assert.equal(parse({...row,savedAt:200})[0].savedAt,100);
+  for (const invalid of [{number:0},{head:"a"},{answer:" "},{qoute:"引用"},{part:"test"},{quote:5}]) {
+    assert.throws(()=>parse(row,{...row,...invalid}));
+  }
+  assert.throws(()=>parse());
+});
+
+test("reader retries after editing and shows the missing count for the linked commit only",async ()=>{
+  const nodes = new Map(), messages = [];
+  const element=()=>({append(){},replaceChildren(){}});
+  const $=id=>{
+    if (!nodes.has(id)) nodes.set(id,element());
+    return nodes.get(id);
+  };
+  const page = {$,el:element,document:events,window:events,toast:text=>messages.push(text)};
+  const history = vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../web/questions.js"),"utf8")+
+    "\nquestionHistory",page);
+  const data = memoryStorage();
+  page.localStorage = context.localStorage;
+  const head = "a".repeat(40), directory = "repo/"+head, key = "rp:questions:"+directory+"/r";
+  const other = "rp:questions:repo/"+"b".repeat(40)+"/r";
+  const q = {number:1,question:"在哪？",part:"overall",archivedAt:12};
+  for (const k of [key,other]) data.set(k,JSON.stringify([q]));
+  const info = {directory,answerStamp:"stamp",answers:[{head,question:q.question,answer:"这里",savedAt:15}]};
+  history.open(directory,head,[],true);
+  assert.equal($("historyCount").textContent,"1 条问题 · 1 个提交 · 1 条待补回答");
+  $("answerEditor").open = true;
+  const waiting = {...info};
+  history.syncAnswers(waiting,head);
+  assert.equal(waiting.answerStamp,undefined);
+  assert.deepEqual(JSON.parse(data.get(key)),[q]);
+  $("answerEditor").open = false;
+  history.syncAnswers(info,head,waiting);
+  assert.equal($("historyCount").textContent,"1 条问题 · 1 个提交 · 0 条待补回答");
+  assert.ok($("exportUnanswered").disabled);
+  assert.deepEqual(messages,["已补全 1 条回答"]);
+  assert.deepEqual(JSON.parse(data.get(key)),[{...q,answer:"这里"}]);
+  assert.deepEqual(JSON.parse(data.get(other)),[q]);
+  data.set(key,JSON.stringify([q]));
+  const text=async ()=>JSON.stringify([...info.answers,{...info.answers[0],head:"b".repeat(40)}]);
+  await $("answerFile").onchange({target:{files:[{text,size:400}]}});
+  assert.deepEqual(JSON.parse(data.get(key)),[{...q,answer:"这里"}]);
+  assert.deepEqual(JSON.parse(data.get(other)),[q]);
+});
+
+test("tabular answers stay editable as text and malformed rows remain prose",()=>{
+  const blocks=context.answerBlocks("示例\n\n模型\t坐标\nA\t10\nB\t20\n\n结束");
+  assert.equal(blocks.length,3);
+  assert.equal(blocks[1].columns[1],"坐标");
+  assert.equal(blocks[1].rows[1][0],"B");
+  assert.equal(context.answerBlocks("x\ty\nz")[0],"x\ty\nz");
+});
+
 test("stale answer edits cannot replace or resurrect a changed question, and preserve changes to other rows",()=>{
   const data = memoryStorage(), key = "report";
   const item = {number:1,question:"原问题",quote:"原文",archivedAt:10,rewritten:true};

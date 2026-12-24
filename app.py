@@ -7,6 +7,7 @@ import subprocess
 import sys
 import webbrowser
 
+import answers
 import deepseek
 import evaluation
 import inheritance
@@ -96,7 +97,10 @@ def handle(route, data, initial):
     if route == "/api/guide/compare":
         return inheritance.inspect_source(field("path"), field("sha"), field("previous"), field("name"))
     if route == "/api/guides":
-        return report.listing(field("path"), field("sha"))
+        listing = report.listing(field("path"), field("sha"))
+        if "answerStamp" in data:
+            listing.update(answers.pending(listing["directory"], field("answerStamp")))
+        return listing
     if route == "/api/guide":
         return report.load_report(field("path"), field("sha"), field("name"))
     if route == "/api/guide/backup":

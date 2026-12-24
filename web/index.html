@@ -121,6 +121,9 @@
           </div>
           <div class="question-totals">
             <span id="historyCount" role="status"></span>
+            <button class="link" id="exportUnanswered" title="导出筛选结果中尚未回答的问题及原文，供本地批量补答">导出待补问题</button>
+            <button class="link" id="importAnswers" title="从本机 JSON 文件补全空白回答，不会覆盖已有内容">导入回答</button>
+            <input type="file" id="answerFile" accept=".json,application/json" hidden>
             <button class="link" id="historyReset" hidden>重置筛选</button>
           </div>
           <div id="historyRecords" tabindex="0"></div>
@@ -389,7 +392,8 @@
     <h2 id="labTitle">提示词优化<button class="icon" data-close aria-label="关闭"><i data-icon="close"></i></button></h2>
     <p id="labRepo"></p>
     <nav id="labTabs" aria-label="提示词优化">
-      <button data-page="bank">考题与答案</button><button data-page="draft">提示词</button><button data-page="runs">手动评测</button>
+      <button data-page="bank">考题与答案</button><button data-page="draft">提示词</button>
+      <button data-page="versions">版本历史</button><button data-page="runs">手动评测</button>
     </nav>
     <div id="labContent"></div>
     <div id="labStatus" role="status"></div>

@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import app
 import evaluation
+import prompt_history
 import inheritance
 import protocol
 import report
@@ -320,6 +321,101 @@ class ReaderTests(unittest.TestCase):
     def read(self):
         return app.handle("/api/guide", dict(path=str(self.repo), sha=self.sha, name="main"), "")
 
+    def test_git_prompt_pair_keeps_each_guide_and_reads_old_chapters(self):
+        # A separate tool checkout proves that revisions are not resolved in the project under review.
+        tool = self.root / "ReviewPilot"
+        tool.mkdir()
+        def commit(title):
+            def git(*args):
+                return subprocess.check_output(["git", "-C", str(tool), "-c", "user.name=Test",
+                    "-c", "user.email=test@example.org", "-c", "commit.gpgSign=false",
+                    "-c", "core.hooksPath=.no-hooks", *args], stderr=subprocess.DEVNULL).decode().strip()
+            if not (tool / ".git").exists():
+                git("init")
+            git("add", ".")
+            git("commit", "-m", title)
+            return git("rev-parse", "HEAD")
+
+        def act(action, **fields):
+            return evaluation.handle(action, dict(path=str(self.repo), revision=state.get("revision"), **fields))
+
+        state = {}
+        state = act("read")
+        state = act("save", head=self.sha, question="不泄露的考题", answer="保密答案")
+        state = act("draft", candidate="未采用的草稿")
+        settings = dict(ids=[state["bank"][0]["id"]], preferences="相同偏好")
+        docs = tool / prompt_history.GUIDE
+        (docs / "references").mkdir(parents=True)
+        (tool / "web").mkdir()
+        tasks = tool / "web/tasks.json"
+        evaluation.save(tasks, {"create":{"action":"写分章导读"}})
+        (docs / "SKILL.md").write_text("旧版作者指南", encoding="utf-8")
+        (docs / "references/components.md").write_text("组件", encoding="utf-8")
+        evaluation.save(docs / "references/minimal.json", self.doc)
+        a = commit("第一版")
+        (tool / "unrelated").write_text("unrelated")
+        unrelated = commit("不影响提示词")
+        (docs / "SKILL.md").write_text("改进分章说明", encoding="utf-8")
+        middle = commit("只调整作者指南")
+        new_doc = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+        new_doc["snapshot"] = self.doc["snapshot"]
+        evaluation.save(tasks, {"create":{"action":"写判断", "reader":"新版规则", "priorities":"有优先级"}})
+        (docs / "SKILL.md").write_text("新的作者指南", encoding="utf-8")
+        evaluation.save(docs / "references/minimal.json", new_doc)
+        b = commit("新版")
+        pair = {"A":a, "B":b}
+        current = evaluation.template()
+        with patch.object(report, "HOME", tool), patch.object(evaluation, "template", return_value=current):
+            (docs / "SKILL.md").write_text("未提交的改动", encoding="utf-8")
+            self.assertEqual([v["id"] for v in act("history")["git"]], [b,middle,a])
+            changes = act("compare", pair={"A":a, "B":middle})
+            self.assertEqual(changes["changes"], [dict(key="SKILL.md", title="作者指南",
+                edits=[dict(old=["旧版作者指南"], new=["改进分章说明"])])])
+            self.assertTrue(changes["comparable"])
+            for bad in (unrelated, b, "", "../not-allowed", "HEAD", self.sha, None):
+                with self.assertRaises(ReviewError):
+                    act("start", pair={"A":bad, "B":b}, **settings)
+            state = act("start", pair=pair, **settings)
+        rid = state["selected"]
+        self.assertEqual(state["draft"], "未采用的草稿")
+        self.assertFalse(state["active"])
+        path, run = evaluation.load_run(self.repo, rid)
+        info = act("run", run=rid)
+        self.assertEqual(info["history"]["B"]["id"], b)
+        self.assertIn("写分章导读", info["tasks"]["A"])
+        self.assertNotIn("新版规则", info["tasks"]["A"])
+        self.assertIn("新版规则", info["tasks"]["B"])
+        for side, guide in [("A","旧版作者指南"), ("B","新的作者指南")]:
+            skill = path / side / "guide/SKILL.md"
+            self.assertEqual(skill.read_text(encoding="utf-8"), guide)
+            self.assertIn(str(skill), info["tasks"][side])
+            self.assertNotIn("保密答案", info["tasks"][side])
+            self.assertNotIn("不泄露的考题", info["tasks"][side])
+        evaluation.save(path / "A/0.json", new_doc)
+        evaluation.save(path / "B/0.json", new_doc)
+        with self.assertRaisesRegex(ReviewError,"分章"):
+            act("prepare", run=rid)
+        claims = self.doc["report"]["claims"]
+        claims.append(dict(claims[0], id="hidden", text="没有出现在正文中的结论"))
+        evaluation.save(path / "A/0.json", self.doc)
+        act("prepare", run=rid)
+        paper = evaluation.read(path / "paper.json")
+        self.assertEqual(paper["reports"]["A"][0]["pages"], self.doc["report"]["pages"])
+        self.assertNotIn("hidden", [claim["id"] for claim in paper["reports"]["A"][0]["claims"]])
+        self.assertTrue(paper["reports"]["B"][0]["brief"]["focus"])
+        grade = dict(passed=True, answer="回答", reason="标题提及", quote="满额优惠")
+        evaluation.save(path / "result.json", dict(token=paper["token"],
+            results=[dict(id=settings["ids"][0], A=grade, B=grade)]))
+        state = act("finish", run=rid)
+        self.assertTrue(act("run", run=rid)["done"])
+        with self.assertRaisesRegex(ReviewError,"仅供评测"):
+            act("adopt", run=rid)
+        self.assertFalse(act("read")["active"])
+        self.assertEqual(act("read")["draft"], "未采用的草稿")
+        (path / "A/guide/SKILL.md").write_text("edited")
+        with self.assertRaisesRegex(ReviewError, "快照"):
+            evaluation.verify_side(self.repo, path, run, "A")
+
     def test_manual_evaluation_separates_generation_grading_and_adoption(self):
         def call(action, state=None, **fields):
             return app.handle("/api/optimization/" + action,
@@ -380,6 +476,12 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(call("active")["reader"], initial["reader"])
         state = call("adopt", state, run=rid)
         self.assertEqual(call("active")["reader"], candidate)
+        local = call("history", state)["local"]
+        self.assertEqual([v["id"] for v in local], ["current", "local:0"])
+        delta = call("compare", state, pair={"A":local[1]["id"], "B":local[0]["id"]})
+        self.assertTrue(delta["comparable"])
+        self.assertEqual([item["key"] for item in delta["changes"]], ["create.reader"])
+        self.assertIn(candidate, delta["versions"]["B"]["writing"])
         state = call("restore", state, index=0)
         self.assertEqual(call("active")["reader"], initial["reader"])
         self.assertFalse(call("delete", state, id=qid)["bank"])

@@ -523,6 +523,80 @@ function withAnswer(item,text) {
   return next;
 }
 
+function needsAnswer({item}) {
+  return item.answer==null || (typeof item.answer==="string" && !item.answer.trim());
+}
+
+function unansweredRows(entries) {
+  return entries.filter(needsAnswer).map(({sha,report,part,item})=>({
+    head:sha,report,number:item.number,part,createdAt:item.createdAt,
+    question:item.question,quote:item.quote,answer:""
+  }));
+}
+
+// A file can be selected without a server upgrade. Validate the complete batch
+// before matching it, so even a misspelled selector cannot broaden the scope.
+function parseAnswerFile(text,now=Date.now()) {
+  const rows = JSON.parse(text);
+  const allowed = new Set(["head","question","report","number","part","createdAt","quote","answer","savedAt"]);
+  if (!Array.isArray(rows) || !rows.length) throw new Error("empty");
+  return rows.map(row=>{
+    if (!row || Object.keys(row).some(key=>!allowed.has(key)) ||
+        typeof row.head!=="string" || !/^([a-f0-9]{40}|[a-f0-9]{64})$/.test(row.head) ||
+        ["question","answer"].some(k=>typeof row[k]!=="string" || !row[k].trim()) ||
+        ["number","createdAt","savedAt"].some(k=>k in row && (!Number.isSafeInteger(row[k]) || row[k]<1)) ||
+        ("part" in row && !Object.hasOwn(questionSources,row.part)) ||
+        ("report" in row && (typeof row.report!=="string" || !/^[\w@-]+$/.test(row.report))) ||
+        ("quote" in row && typeof row.quote!=="string")) throw new Error("format");
+    return {...row,savedAt:Math.min(row.savedAt ?? now,now)};
+  });
+}
+
+// Match against the complete history, including answered rows. Filtering those out first
+// could silently send a reply to the wrong report when two questions have identical text.
+function importAnswers(storage,prefix,answers) {
+  const {entries,skipped} = historyEntries(storage,prefix);
+  const candidates = new Map(), changed = new Set();
+  let ambiguous = 0, added = 0, failed = 0;
+  for (const answer of answers) {
+    const matches = entries.filter(({sha,report,part,item})=>
+      sha===answer.head && item.question===answer.question &&
+      (answer.report===undefined || answer.report===report) &&
+      (answer.part===undefined || answer.part===part) &&
+      ["number","createdAt","quote"].every(field=>answer[field]===undefined || item[field]===answer[field]));
+    if (!matches.length) continue;
+    if (matches.length!==1 || (skipped && !answer.report)) { ambiguous++; continue; }
+    const row = matches[0];
+    if (!needsAnswer(row) || row.item.createdAt>answer.savedAt ||
+        row.item.answerClearedAt>=answer.savedAt) continue;
+    const prior = candidates.get(row);
+    if (prior && prior.answer!==answer.answer) {
+      ambiguous++;
+      candidates.set(row,null);
+    } else if (!candidates.has(row)) candidates.set(row,answer);
+  }
+  for (const [row,answer] of candidates) {
+    if (!answer) continue;
+    try {
+      if (!replaceHistoryItem(storage,row,withAnswer(row.item,answer.answer))) { failed++; continue; }
+      added++;
+      changed.add(row.key);
+    } catch { failed++; }
+  }
+  return {added,ambiguous,failed,changed};
+}
+
+// Keep the editable answer as plain text. A rectangular spreadsheet paste can use
+// the same accessible table as a claim, without interpreting Markdown or HTML.
+function answerBlocks(text) {
+  if (typeof text!=="string" || !text.includes("\t")) return [String(text)];
+  return text.split(/\r?\n\r?\n/).map(part=>{
+    const [columns,...rows] = part.split(/\r?\n/).map(line=>line.split("\t"));
+    return columns.length>1 && rows.length && rows.every(row=>row.length===columns.length)
+      ? {columns,rows} : part;
+  });
+}
+
 function analysisPrompt(rules,entries,includeQuotes) {
   const samples = entries.map(({sha,item,part,status},i)=>JSON.stringify({
     number:i+1,commit:sha.slice(0,10),source:questionSources[part],status:questionStates[status],
@@ -562,6 +636,8 @@ const questionHistory = (() => {
       e.preventDefault();
       const next = withAnswer(row.item,input.value);
       if (!next.answer && (!original || !confirm("清除这条回答？问题和原文快照会保留。"))) return;
+      // Refreshing the page must not undo a deliberate manual clear.
+      if (!next.answer) next.answerClearedAt = Date.now();
       try {
         if (!replaceHistoryItem(localStorage,row,next)) {
           error.textContent = "这条问题或回答已变更。请先复制你的文字，再重新打开核对。";
@@ -575,6 +651,7 @@ const questionHistory = (() => {
       readingQuestions.storageChanged(row.key);
       row.item = next;
       if (!details.isConnected || !filterHistory([row],{query:query.value}).length) return refresh();
+      updateTotals();
       const updated = card(row);
       updated.open = true;
       details.replaceWith(updated);
@@ -602,7 +679,10 @@ const questionHistory = (() => {
     const heading = el("div"), edit = el("button",q.answer ? "编辑回答" : "添加回答","link");
     edit.onclick = ()=>editAnswer(row,details);
     heading.append(el("b","回答"),edit);
-    answer.append(heading,el("p",q.answer || "暂无回答"));
+    answer.append(heading);
+    for (const block of answerBlocks(q.answer || "暂无回答")) {
+      answer.append(typeof block==="string" ? el("p",block) : claimTable(block));
+    }
     body.append(answer);
     const foot = el("div",undefined,"history-foot");
     const name = report==="@pending" ? "提问时暂无报告" : report==="main" ? "历史报告" : report;
@@ -624,12 +704,18 @@ const questionHistory = (() => {
       list.append(button);
     }
   }
+  function updateTotals() {
+    const count = new Set(filtered.map(r=>r.sha)).size;
+    const missing = filtered.filter(needsAnswer).length;
+    $("exportUnanswered").disabled = !missing;
+    $("historyCount").textContent = filtered.length+" 条问题 · "+count+" 个提交"+
+      " · "+missing+" 条待补回答"+
+      (skipped ? " · "+skipped+" 份记录无法读取" : "");
+  }
   function render() {
     filtered = filterHistory(entries,{query:query.value,part:source.value,status:status.value,
       sha:scope.value==="commit" ? head : ""});
-    const count = new Set(filtered.map(r=>r.sha)).size;
-    $("historyCount").textContent = filtered.length+" 条问题 · "+count+" 个提交"+
-      (skipped ? " · "+skipped+" 份记录无法读取" : "");
+    updateTotals();
     const hasFilters = query.value || source.value || status.value;
     $("historyReset").hidden = !hasFilters && scope.value==="commit";
     $("analyzeHistory").disabled = !filtered.length;
@@ -653,6 +739,7 @@ const questionHistory = (() => {
     catch {
       entries = filtered = [];
       $("historyCount").textContent = "无法读取历史问题，请检查浏览器本地存储权限。";
+      $("exportUnanswered").disabled = true;
       $("analyzeHistory").disabled = true;
       list.replaceChildren();
       return;
@@ -663,15 +750,63 @@ const questionHistory = (() => {
     query.value = source.value = status.value = "";
     scope.value = "commit";
   }
-  function open(directory,sha,options) {
+  function open(directory,sha,options,onlyCommit=false) {
     const repoPrefix = "rp:questions:"+directory.slice(0,-sha.length);
     if (repoPrefix!==prefix) labels.clear();
     if (repoPrefix!==prefix || sha!==head) resetFilters();
+    if (onlyCommit) scope.value = "commit";
     for (const option of options) labels.set("rp:questions:"+directory+"/"+option.value,option.text);
     prefix = repoPrefix;
     head = sha;
     refresh();
   }
+  function syncAnswers(info,sha,previous) {
+    if (info.answerError && info.answerError!==previous?.answerError) toast(info.answerError);
+    if (!info.answers) return;
+    if ($("answerEditor").open || $("questionEditor").open) {
+      delete info.answerStamp; // Retry after editing, even if this poll started earlier.
+      return;
+    }
+    applyAnswers("rp:questions:"+info.directory.slice(0,-sha.length),info.answers);
+  }
+  function applyAnswers(repoPrefix,answers,manual=false) {
+    try {
+      const result = importAnswers(localStorage,repoPrefix,answers);
+      for (const key of result.changed) readingQuestions.storageChanged(key);
+      if (result.added && prefix===repoPrefix) refresh();
+      const notes = [];
+      if (result.added) notes.push("已补全 "+result.added+" 条回答");
+      if (result.ambiguous) notes.push(result.ambiguous+" 条匹配不唯一，已跳过");
+      if (result.failed) notes.push(result.failed+" 条未保存，请检查存储后刷新");
+      if (notes.length) toast(notes.join(" · "));
+      else if (manual) toast("没有匹配的空白回答，已保留现有记录。");
+    } catch { toast("批量补答未完成，请检查浏览器存储权限后刷新。"); }
+  }
+  $("importAnswers").onclick = ()=>$("answerFile").click();
+  $("answerFile").onchange = async event=>{
+    const file = event.target.files[0];
+    event.target.value = "";
+    if (!file || !prefix) return;
+    if (file.size>2000000) return toast("回答文件超过 2 MB，请分批导入。");
+    const target = prefix, commit = scope.value==="commit" ? head : "";
+    let rows;
+    try { rows = parseAnswerFile(await file.text()); }
+    catch { return toast("无法读取回答，请检查 JSON 格式并填写每条回答。"); }
+    if (target!==prefix || $("questionHistory").hidden || (commit && commit!==head) ||
+        $("answerEditor").open || $("questionEditor").open) return toast("页面已切换，请重新导入。");
+    if (commit) rows = rows.filter(row=>row.head===commit);
+    if (!rows.length) return toast("文件里没有当前提交的回答。");
+    applyAnswers(target,rows,true);
+  };
+  $("exportUnanswered").onclick = ()=>{
+    const data = JSON.stringify(unansweredRows(filtered),null,2);
+    const url = URL.createObjectURL(new Blob([data],{type:"application/json"}));
+    const link = el("a");
+    link.href = url;
+    link.download = "reviewpilot-answers.json";
+    link.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+  };
   query.oninput = source.onchange = status.onchange = scope.onchange = render;
   $("historyReset").onclick = ()=>{resetFilters();render();};
   window.addEventListener("storage",event=>{
@@ -701,5 +836,5 @@ const questionHistory = (() => {
       $("analysisStatus").textContent = "请按 Ctrl+C 复制";
     }
   };
-  return {open,analyze};
+  return {open,analyze,syncAnswers};
 })();

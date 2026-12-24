@@ -104,6 +104,12 @@ function showBranches(page) {
   picker.disabled = false;
 }
 async function openRepo(path, initialSha, branchRef = "") {
+  // A history link also works when the service was started without --repo.
+  if (!repo && !initialSha) {
+    const params = new URLSearchParams(location.search);
+    const sha = params.get("commit");
+    if (params.get("view")==="history" && /^([a-f0-9]{40}|[a-f0-9]{64})$/.test(sha)) initialSha = sha;
+  }
   const current = ++version;
   showError();
   repo = snapshot = null;

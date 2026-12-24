@@ -22,6 +22,15 @@
 #labContent summary { cursor:pointer; font-weight:550; line-height:1.6 }
 #labContent details p { color:#42516b }
 #labContent details.lab-loss { background:#fff6ea }
+.prompt-version { display:flex; align-items:center; flex-wrap:wrap; gap:2px 10px; padding:10px 0; font-size:13px; border-bottom:1px solid var(--line) }
+.prompt-version span { color:var(--muted); font-size:12px }
+.prompt-version div { flex-basis:100%; color:#435471 }
+#labContent select { min-width:0; max-width:100%; margin-top:6px; text-overflow:ellipsis }
+#labContent details code { font:12px var(--mono); color:var(--muted) }
+#labContent pre,.prompt-hunk { font-size:13px; line-height:1.75; font-family:inherit; white-space:pre-wrap; overflow-wrap:anywhere; margin-top:6px }
+.prompt-hunk>div { padding:7px 10px; border-radius:5px }
+.prompt-hunk .old { background:#ffebed; color:#892330 }
+.prompt-hunk .new { background:#e1f6eb; color:#165a39 }
 #labContent blockquote { margin:6px 0; padding-left:12px; border-left:2px solid #c6d7f5; font-size:13px }
 .lab-row { display:flex; align-items:baseline; flex-wrap:wrap; gap:6px 14px; margin:10px 0 }
 .lab-row>span,.lab-row>h3 { margin-right:auto!important }
@@ -30,6 +39,7 @@
 #labStatus:not(:empty) { position:sticky; bottom:0; padding:10px; font-size:13px; background:#fff5df; color:#75450f; border-radius:7px }
 @media(max-width:580px) {
   #optimization,#labCopy { padding:16px }
-  #labTabs { top:-16px; gap:12px }
+  #labTabs { top:-16px; gap:6px; justify-content:space-between }
+  #labTabs button { font-size:13px; padding-inline:0 }
   .lab-row { gap:8px }
 }

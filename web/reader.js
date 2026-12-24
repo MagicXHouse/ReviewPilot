@@ -218,7 +218,7 @@ const reader = (() => {
     changedFiles.show(false);
     $("changeCommit").hidden = true;
   }
-  function displayReport() {
+  function displayReport(onlyCommit=false) {
     appendices.close(false);
     const guide = view==="guide", diff = view==="diff", history = view==="history";
     $("guideTab").setAttribute("aria-pressed",String(guide));
@@ -236,18 +236,18 @@ const reader = (() => {
     $("scopeLabel").textContent = displayed?.backup ? "正在查看历史版本的文件说明和优先级" : "划选修改说明或代码，添加阅读疑问";
     if (history) {
       readingQuestions.show(null);
-      questionHistory.open(manifest.directory,snapshot.sha,$("reportNames").options);
+      questionHistory.open(manifest.directory,snapshot.sha,$("reportNames").options,onlyCommit);
     } else if (diff) showFile(changedFiles.current());
     else if (documentData) renderSummary();
     else readingQuestions.show(null);
   }
-  function enter(mode = "guide") {
+  function enter(mode = "guide",onlyCommit=false) {
     hideTerm();
     view = mode;
     $("reportBar").hidden = false;
     changedFiles.show(mode==="diff");
     $("changeCommit").hidden = mode!=="diff";
-    displayReport();
+    displayReport(onlyCommit);
   }
   function open() {
     reset();
@@ -405,8 +405,9 @@ const reader = (() => {
     const token = ++requestId;
     const params = {path:repo.path, sha:snapshot.sha};
     try {
-      const info = await api("guides", params);
+      const info = await api("guides", {...params,answerStamp:manifest?.answerStamp || ""});
       if (token !== requestId) return;
+      questionHistory.syncAnswers(info,snapshot.sha,manifest);
       if (typeof reportLabels!=="function") {
         throw new Error("阅读偏好组件未加载，请重启 ReviewPilot 服务并刷新页面。");
       }
@@ -419,6 +420,7 @@ const reader = (() => {
       const key = "rp:active:" + info.directory;
       let preferred = requested || currentName;
       const query = new URLSearchParams(location.search);
+      const atHistory = firstOpen && query.get("view")==="history" && query.get("commit")===snapshot.sha;
       const sourceVersion = firstOpen && !preferred && query.get("commit")===snapshot.sha && query.get("version");
       if (sourceVersion && query.get("report")) preferred = query.get("report");
       const linked = firstOpen && new URLSearchParams(location.search).get("report");
@@ -452,7 +454,8 @@ const reader = (() => {
         $("guideError").hidden = true;
         bindQuestions(null,"@pending");
         setComparison(null,snapshot);
-        displayReport();
+        if (atHistory) enter("history",true);
+        else displayReport();
         $("reportState").textContent = "等待本地报告 · 自动刷新";
         emptyReport();
         return;
@@ -497,14 +500,14 @@ const reader = (() => {
       progressKey = "rp:guide:" + info.directory + "/" + currentName;
       const cleared = bindQuestions(data,currentName);
       try { marks = JSON.parse(localStorage.getItem(progressKey)) || {}; } catch { marks = {}; }
-      const url = new URLSearchParams(location.search);
-      const atFile = firstOpen && url.get("file");
+      const atFile = firstOpen && query.get("file");
       firstOpen = false;
       $("guideError").hidden = true;
       $("reportState").textContent = fileCoverage(data.report,preview.total);
       $("paper").replaceChildren();
       setComparison(data,preview,!!reuse && changedFiles.expanded());
-      if (!atFile || !changedFiles.openPath(atFile)) displayReport();
+      if (atHistory) enter("history",true);
+      else if (!atFile || !changedFiles.openPath(atFile)) displayReport();
       if (sourceVersion && data.version!==sourceVersion) toast("旧报告后来有更新，当前显示最新内容。");
       if (!cleared && oldCount !== undefined && previous?.version !== data.version) toast("已载入新的本地报告");
     } catch (error) {

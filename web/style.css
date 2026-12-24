@@ -58,13 +58,15 @@ aside { background:#f7f9fd; border-right:1px solid var(--line) }
 .commit:hover { background:#eef2fa; color:var(--ink) }
 .commit.current { background:#e8efff; border-color:#ccdbff; color:#2345ab }
 .commit strong { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; font-size:14px; font-weight:550; line-height:1.52; overflow-wrap:anywhere }
-.commit div { display:flex; align-items:center; gap:10px; color:var(--muted); font-size:12px; margin-top:6px }
+.commit div { display:flex; align-items:center; gap:8px; color:var(--muted); font-size:12px; margin-top:6px }
 .commit code,.sha { font:13px var(--mono); color:#4363a2 }
 .current code { color:var(--blue) }
 .commit span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
 .commit time { margin-left:auto; flex:none }
-.commit .commit-badges,#commitBadges { display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin:0 }
-.commit .commit-badges { margin-bottom:5px }
+.commit .commit-status { flex-wrap:wrap; gap:6px }
+.commit .report-state { padding:1px 5px; border-radius:5px; color:#64738d; background:#edf0f5; font-size:11px }
+.commit .report-state.available { background:#dcf4e9; color:#126a50 }
+.commit .report-state,.commit .card-tag,.commit .card-priority { flex:none; cursor:help }
 .card-tag,.card-priority,.card-origin { font-size:12px; font-weight:550; padding:1px 7px; border-radius:5px; color:#455791; background:#e8edff; white-space:nowrap }
 .card-priority.high { color:#9f3d16; background:#ffeadc }
 .card-priority.medium { color:#2158a1; background:#e0eeff }
@@ -79,9 +81,23 @@ aside { background:#f7f9fd; border-right:1px solid var(--line) }
 #cardSource { overflow-wrap:anywhere }
 #cardEditor { width:min(550px,94vw) }
 #cardTask { width:min(720px,94vw) }
+.batch-heading { display:flex; gap:14px; align-items:center; flex-wrap:wrap; margin-top:18px }
+.batch-heading strong { margin-right:auto }
+#cardRangeHint,#cardTask .batch-note { margin:6px 0 10px }
+.batch-endpoints { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; gap:8px 12px }
+.batch-endpoints label { margin:0 }
+.batch-endpoints select { min-width:0; font:inherit; text-overflow:ellipsis }
+#cardScope { font-size:14px; color:#284b89; background:#f1f5ff; border-radius:7px; padding:9px 12px; margin:14px 0 }
+#cardTask details { font-size:13px; margin:10px 0 }
+#cardTask summary { color:var(--blue) }
+#cardRows { overflow:auto; max-height:24dvh; margin:6px 0 }
+#cardRows div { display:flex; gap:10px; align-items:baseline; padding:6px 2px; border-bottom:1px solid var(--line) }
+#cardRows span { overflow-wrap:anywhere }
+#cardRows code,#cardRows small { flex:none; color:var(--muted); font-size:12px }
+#cardRows small { margin-left:auto }
 #cardEditor textarea,#cardTask textarea { resize:vertical; width:100%; font:inherit; color:inherit; padding:10px; border:1px solid #c9d5e8; border-radius:8px }
 #cardEditor textarea:focus,#cardTask textarea:focus { outline:none; border-color:#7190f7; box-shadow:0 0 0 3px #355bec10 }
-#cardPrompt { font-size:13px; max-height:46dvh }
+#cardPrompt { font-size:13px; max-height:34dvh; margin-top:8px }
 .card-options { display:flex; gap:12px }
 .card-options label { display:block; min-width:0; flex:1 }
 .card-options select { margin-top:6px; font:inherit; font-weight:400; padding:0 6px }
@@ -148,6 +164,15 @@ dialog input,dialog select { font-family:var(--mono) }
 #testNote { margin:8px 0 0; font-size:12px }
 .buttons { justify-content:flex-end; gap:10px; margin-top:22px }
 .toast { position:fixed; left:50%; bottom:26px; transform:translateX(-50%); background:#1c2b46; color:white; border-radius:9px; padding:10px 18px; box-shadow:0 3px 20px #17264329; max-width:90vw; z-index:30 }
+@media(max-width:1200px) {
+  .commit div { gap:5px }
+  .commit .report-state { padding-inline:3px }
+}
+@media(min-width:741px) and (max-width:900px) {
+  .commit { padding-inline:7px }
+  .commit div { gap:4px; font-size:11px }
+  .commit code { font-size:12px }
+}
 @media(max-width:900px) {
   .workspace { grid-template-columns:270px minmax(0,1fr) }
   #branch { max-width:180px }

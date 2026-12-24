@@ -38,6 +38,35 @@ function commitDetails({auto={},manual={}}={}) {
   return fields;
 }
 
+const tagDefinitions = {
+  功能:"增加了以前没有的能力，例如支持新的操作或输入。",
+  重构:"调整代码的组织或实现方式，目标是保持原有行为。",
+  性能:"主要为了让同一项工作更快完成，或减少内存等资源的占用。",
+  修复:"纠正已经存在的错误，让原本出错的场景恢复正常。",
+  防护:"提前检查异常条件，避免出错。例如删除对象前，先确认它仍是原来的对象。",
+  测试:"增加或调整用例、测试场景或基准，用来验证行为和性能是否符合预期。",
+  诊断:"增加日志、计时或统计，帮助发现和定位问题。",
+  工程:"调整构建、依赖、开发工具或文档等配套工作。"
+};
+const priorityDefinitions = {
+  high:"建议亲自核对。改动可能影响关键行为、兼容性或验收标准。",
+  medium:"建议先看方案和影响范围，再核对与你有关的场景。",
+  low:"影响范围小，后果比较明确，通常看一句话说明即可。"
+};
+
+function commitBadges({card,reportCount},priorities) {
+  const {tag,priority,reason} = commitDetails(card);
+  const badges = [];
+  if (tag) badges.push({term:tag,css:"card-tag",definition:tagDefinitions[tag]});
+  if (priority) badges.push({term:priorities[priority],css:"card-priority "+priority,
+    definition:priorityDefinitions[priority],example:reason});
+  if (Number.isInteger(reportCount)) badges.push({
+    term:reportCount ? "有报告" : "无报告",css:reportCount ? "report-state available" : "report-state",
+    definition:reportCount ? "本地有 "+reportCount+" 份该提交的报告。" : "本地还没有该提交的报告。单独标注、草稿和备份不算报告。"
+  });
+  return badges;
+}
+
 function filterCommits(commits,current,query,tag,priority) {
   const term = query.trim().toLowerCase();
   const items = current && !commits.some(c=>c.sha===current.sha) ? [current,...commits] : commits;
@@ -48,9 +77,22 @@ function filterCommits(commits,current,query,tag,priority) {
   });
 }
 
-function taggingTask(prompts,project,heads) {
+// Use the same order as the visible history, including both endpoints. Do not
+// expand a filtered list into a Git range that would include hidden commits.
+function taggingRange(items,from,to) {
+  const a = items.findIndex(c=>c.sha===from), b = items.findIndex(c=>c.sha===to);
+  if (a<0 || b<0) return [];
+  return items.slice(Math.min(a,b),Math.max(a,b)+1).map(c=>({
+    sha:c.sha, title:c.title,
+    skip:c.card?.error ? "标注异常" : commitDetails(c.card).tag ? "已标注" : ""
+  }));
+}
+
+function taggingTask(prompts,project,heads,purpose="") {
+  const goal = purpose.trim();
   return [prompts.tagging.action,"目标仓库 "+quotePath(project.path),
-    "完整提交 SHA 清单\n"+heads.join("\n"),prompts.create.card,prompts.tagging.save,
+    "完整提交 SHA 清单\n"+heads.join("\n"),prompts.create.card,
+    ...(goal ? [prompts.tagging.purpose+"\n"+JSON.stringify(goal)] : []),prompts.tagging.save,
     "python "+quotePath(project.cardConfig.cli)+" --repo "+quotePath(project.path)+
     " --head HEAD_SHA --summary 'SUMMARY' --tag 'TAG' --priority 'PRIORITY' --reason 'REASON'"].join("\n\n");
 }
@@ -164,12 +206,27 @@ const reader = (() => {
     tip.replaceChildren(definition(entry));
     tip.hidden = false;
     trigger.setAttribute("aria-describedby",tip.id);
+    positionTip(trigger);
+  }
+  function positionTip(trigger) {
+    const tip = $("termTip");
     const rect = trigger.getBoundingClientRect();
+    const sidebar = trigger.closest(".history")?.getBoundingClientRect();
+    if (sidebar && sidebar.right+tip.offsetWidth+20 <= innerWidth) {
+      tip.style.left = sidebar.right+8+"px";
+      tip.style.top = Math.max(8,Math.min(rect.top-12,innerHeight-tip.offsetHeight-8))+"px";
+      return;
+    }
     const left = Math.min(rect.left,innerWidth - tip.offsetWidth - 12);
     const above = rect.top - tip.offsetHeight - 8;
     const below = rect.bottom + 8;
     tip.style.left = Math.max(12,left)+"px";
     tip.style.top = (below+tip.offsetHeight < innerHeight-8 ? below : Math.max(8,above))+"px";
+  }
+  function bindTip(trigger,entry) {
+    trigger.onmouseenter = trigger.onfocus = ()=>showTerm(trigger,entry);
+    trigger.onmouseleave = ()=>{ if (activeTerm===trigger && document.activeElement!==trigger) hideTerm(); };
+    trigger.onblur = ()=>{ if (activeTerm===trigger) hideTerm(); };
   }
   function annotate(root) {
     if (!terms) return;
@@ -188,9 +245,7 @@ const reader = (() => {
           seen.add(entry);
           const term = button(word,()=>appendices.open("term/"+entry.term),"term");
           term.setAttribute("aria-label",word+"，查看术语解释");
-          term.onmouseenter = term.onfocus = ()=>showTerm(term,entry);
-          term.onmouseleave = ()=>{ if (activeTerm===term && document.activeElement!==term) hideTerm(); };
-          term.onblur = ()=>{ if (activeTerm===term) hideTerm(); };
+          bindTip(term,entry);
           parts.push(text.data.slice(start,match.index),term);
           start = match.index+word.length;
         }
@@ -203,7 +258,11 @@ const reader = (() => {
     resume:()=>underlyingSelection && readingQuestions.show(...underlyingSelection)});
   document.addEventListener("keydown",e=>{ if (e.key==="Escape") hideTerm(); });
   document.addEventListener("pointerdown",e=>{ if (e.target!==activeTerm && !$("termTip").contains(e.target)) hideTerm(); });
-  document.addEventListener("scroll",e=>{ if (e.target!==$("termTip")) hideTerm(); },true);
+  document.addEventListener("scroll",e=>{
+    if (!activeTerm || e.target===$("termTip")) return;
+    if (activeTerm.matches(".commit span:hover")) positionTip(activeTerm);
+    else hideTerm();
+  },true);
   window.addEventListener("resize",hideTerm);
   function reportTools() {
     hideTerm();
@@ -435,7 +494,7 @@ const reader = (() => {
     try {
       const info = await api("guides", {...params,includeCard:true,answerStamp:manifest?.answerStamp || ""});
       if (token !== requestId) return;
-      if (info.card) updateCommitCard(params.sha,info.card);
+      if (info.card) updateCommitCard(params.sha,info.card,info.reportCount);
       questionHistory.syncAnswers(info,snapshot.sha,manifest);
       if (typeof reportLabels!=="function") {
         throw new Error("阅读偏好组件未加载，请重启 ReviewPilot 服务并刷新页面。");
@@ -1347,5 +1406,5 @@ const reader = (() => {
       $("copyNote").textContent = "请按 Ctrl+C 复制";
     }
   };
-  return {open,enter,reset,showFile};
+  return {open,enter,reset,showFile,bindTip,hideTerm};
 })();

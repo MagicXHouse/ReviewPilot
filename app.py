@@ -129,7 +129,13 @@ def handle(route, data, initial):
         page = history(field("path"), offset, field("tip"), field("branchRef"))
         page["cardConfig"] = commit_cards.config()
         for entry in page["commits"]:
-            entry["card"] = commit_cards.get(page["path"], entry["sha"])
+            try:
+                listing = report.listing(page["path"], entry["sha"])
+            except ReviewError as exc:
+                entry["card"] = {"error": str(exc)}
+                continue
+            entry["reportCount"] = listing["reportCount"]
+            entry["card"] = commit_cards.get(page["path"], entry["sha"], listing)
         return page
     if route == "/api/preview":
         return preview(field("path"), field("sha"), data.get("expanded") is True, field("base"))

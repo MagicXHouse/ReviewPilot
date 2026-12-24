@@ -339,6 +339,33 @@ class ReaderTests(unittest.TestCase):
         with self.assertRaisesRegex(ReviewError,"commitCard"):
             report.apply_draft(self.repo,self.sha,"main",draft)
 
+    def test_history_report_status_is_independent_of_annotations_and_backups(self):
+        params = dict(path=str(self.repo), sha=self.sha)
+        def count():
+            current = app.handle("/api/history",params,"")["commits"][0]
+            poll = app.handle("/api/guides",dict(params,includeCard=True),"")
+            self.assertEqual(current["reportCount"], poll["reportCount"])
+            self.assertEqual(current["title"], "head")
+            return current["reportCount"]
+        self.assertEqual(count(),0)
+        commit_cards.annotate(self.repo,self.sha,dict(tag="测试",priority="low",summary="测试优惠。",reason="补充用例。"))
+        app.handle("/api/commit-card",dict(params,previous=commit_cards.get(self.repo,self.sha),
+                                          manual={"summary":"人工填写的说明"}),"")
+        self.output.with_suffix(".draft").write_text("draft")
+        self.output.with_name("broken.json").write_text("{")
+        wrong = copy.deepcopy(self.doc)
+        wrong["snapshot"]["head"] = "f"*40
+        self.write(wrong)
+        self.assertEqual(count(),0)
+        self.write(self.doc)
+        self.assertEqual(count(),1)
+        second = self.output.with_name("other.json")
+        second.write_bytes(self.output.read_bytes())
+        self.assertEqual(count(),2)
+        self.output.unlink()
+        second.rename(second.with_suffix(".backup"))
+        self.assertEqual(count(),0)
+
     def test_commit_cards_follow_reports_and_keep_manual_edits_separate(self):
         params = dict(path=str(self.repo), sha=self.sha)
         def edit(previous, **manual):

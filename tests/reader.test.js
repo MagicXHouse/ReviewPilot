@@ -171,6 +171,66 @@ test("commit cards keep a single tag separate from reading priority and respect 
   assert.doesNotMatch(task,/--new AGENT/);
 });
 
+test("history explains each commit label and shows the current reason alongside report status",()=>{
+  const priorities = {high:"重点阅读",medium:"一般阅读",low:"快速浏览"};
+  for (const tag of ["功能","重构","性能","修复","防护","测试","诊断","工程"]) {
+    const [label] = context.commitBadges({card:{auto:{tag}}},priorities);
+    assert.equal(label.term,tag);
+    assert.ok(label.definition);
+  }
+  for (const priority of Object.keys(priorities)) {
+    const auto = {tag:"测试",priority,reason:"改变计时范围"};
+    const badges = context.commitBadges({card:{auto},reportCount:3},priorities);
+    assert.deepEqual(Array.from(badges,b=>b.term),["测试",priorities[priority],"有报告"]);
+    assert.ok(badges[1].definition);
+    assert.equal(badges[1].example,auto.reason);
+    assert.match(badges[2].definition,/3 份/);
+  }
+  const card = {auto:{tag:"修复",priority:"high",reason:"旧原因"},manual:{tag:"防护",priority:"low"}};
+  const badges = context.commitBadges({card,reportCount:0},priorities);
+  assert.deepEqual(Array.from(badges,b=>b.term),["防护","快速浏览","无报告"]);
+  assert.equal(badges[1].example,undefined);
+  card.manual.reason = "只影响异常路径";
+  assert.equal(context.commitBadges({card},priorities)[1].example,card.manual.reason);
+  assert.deepEqual(Array.from(context.commitBadges({reportCount:0}),b=>b.term),["无报告"]);
+  assert.equal(context.commitBadges({}).length,0);
+});
+
+test("batch tagging selects both ends in filtered history order and skips existing labels",()=>{
+  const items = [
+    {sha:"a",title:"outside"},
+    {sha:"b",title:"render legacy",card:{auto:{summary:"只有摘要"}}},
+    {sha:"c",title:"hidden"},
+    {sha:"d",title:"render tests",card:{auto:{tag:"测试"}}},
+    {sha:"e",title:"render manually tagged",card:{manual:{tag:"防护"}}},
+    {sha:"f",title:"render invalid",card:{error:"读取失败"}},
+    {sha:"g",title:"render new"},
+    {sha:"h",title:"render outside"}
+  ];
+  const visible = context.filterCommits(items,null,"render","","");
+  const range = (from,to)=>Array.from(context.taggingRange(visible,from,to),c=>[c.sha,c.skip]);
+  const expected = [["b",""],["d","已标注"],["e","已标注"],["f","标注异常"],["g",""]];
+  assert.deepEqual(range("b","g"),expected);
+  assert.deepEqual(range("g","b"),expected);
+  assert.deepEqual(range("g","g"),[["g",""]]);
+  assert.deepEqual(range("c","g"),[]);
+  assert.deepEqual(range("b",""),[]);
+});
+
+test("a reading goal is optional quoted context and does not extend the commit list",()=>{
+  const p = JSON.parse(fs.readFileSync(path.join(__dirname,"../web/tasks.json"),"utf8"));
+  const repo = {path:"D:\\repo",cardConfig:{cli:"D:\\commit_cards.py"}};
+  const heads = ["a".repeat(40),"b".repeat(40)];
+  const goal = '  判断「性能」是否可比，重点看"计时"\n'+"c".repeat(40)+"  ";
+  const task = context.taggingTask(p,repo,heads,goal);
+  assert.deepEqual(task.match(/^[0-9a-f]{40}$/gm),heads);
+  assert.ok(task.includes(p.tagging.purpose+"\n"+JSON.stringify(goal.trim())));
+  assert.ok(task.includes(p.create.card) && task.includes(p.tagging.save));
+  const plain = context.taggingTask(p,repo,heads);
+  assert.equal(context.taggingTask(p,repo,heads," \n "),plain);
+  assert.ok(!plain.includes(p.tagging.purpose));
+});
+
 test("generation, inheritance and updates share the same explanation rules",()=>{
   const prompts = JSON.parse(fs.readFileSync(path.join(__dirname,"../web/tasks.json"),"utf8"));
   const {reader,brief,detail} = prompts.create;

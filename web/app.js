@@ -68,29 +68,29 @@ function showError(text = "") {
 function visibleCommits() {
   return filterCommits(repo.commits,snapshot,$("query").value,$("tagFilter").value,$("readFilter").value);
 }
-function badges(host,card) {
-  const {tag,priority} = commitDetails(card);
-  host.replaceChildren();
-  if (tag) host.append(el("span",tag,"card-tag"));
-  if (priority) host.append(el("span",repo.cardConfig.priorities[priority],"card-priority "+priority));
-  if (card?.manual && Object.keys(card.manual).length) host.append(el("span","人工","card-origin"));
-}
 function list() {
   const term = $("query").value.trim().toLowerCase();
   const items = visibleCommits();
+  reader.hideTerm();
   $("commits").replaceChildren(...items.map(commit => {
     const row = el("button", undefined, "commit");
     row.classList.toggle("current", commit.sha === snapshot?.sha);
-    const {summary,tag,priority,reason} = commitDetails(commit.card);
-    row.title = [commit.title,summary,reason].filter(Boolean).join("\n");
-    if (tag || priority) {
-      const labels = el("div",undefined,"commit-badges");
-      badges(labels,commit.card);
-      row.append(labels);
-    }
+    const title = el("strong",commit.title || "无提交说明");
+    title.title = commit.title;
     const meta = el("div");
-    meta.append(el("code", commit.sha.slice(0,8)), el("span", commit.author), el("time", commit.date));
-    row.append(el("strong", summary || commit.title || "无提交说明"), meta);
+    const author = el("span",commit.author);
+    author.title = commit.author;
+    meta.append(el("code",commit.sha.slice(0,8)),author,el("time",commit.date));
+    row.append(title,meta);
+    const badges = commitBadges(commit,repo.cardConfig?.priorities);
+    const status = badges.length>1 ? el("div",undefined,"commit-status") : meta;
+    for (const entry of badges) {
+      const badge = el("span",entry.term,entry.css);
+      reader.bindTip(badge,entry);
+      status.append(badge);
+    }
+    if (status!==meta) row.append(status);
+    if (badges.length) row.setAttribute("aria-description",badges.map(b=>b.definition).join(" "));
     row.onclick = () => selectCommit(commit.sha);
     return row;
   }));
@@ -103,8 +103,7 @@ function showCard() {
   const card = snapshot.card || {}, info = commitDetails(card);
   $("commitCard").hidden = !repo.cardConfig;
   if (!repo.cardConfig) return;
-  badges($("commitBadges"),card);
-  $("commitBadges").hidden = !$("commitBadges").childElementCount;
+  $("cardOrigin").hidden = !Object.keys(card.manual || {}).length;
   $("commitCard").classList.toggle("unrated",!info.tag && !info.priority && !info.summary);
   $("commitSummary").textContent = card.error || info.summary || "尚无一句话说明";
   $("commitSummary").title = card.source || "";
@@ -113,11 +112,12 @@ function showCard() {
   $("quickCard").hidden = !!(card.auto?.tag || card.error);
   $("editCard").disabled = !!card.error;
 }
-function updateCommitCard(sha,card) {
+function updateCommitCard(sha,card,reportCount=snapshot?.reportCount) {
   const record = repo.commits.find(c=>c.sha===sha);
-  if (record) record.card = card;
+  if (record) Object.assign(record,{card,reportCount});
   if (snapshot?.sha===sha) {
-    if (JSON.stringify(snapshot.card)===JSON.stringify(card)) return;
+    if (snapshot.reportCount===reportCount && JSON.stringify(snapshot.card)===JSON.stringify(card)) return;
+    snapshot.reportCount = reportCount;
     snapshot.card = card;
     showCard();
   }
@@ -180,42 +180,119 @@ $("editCard").onclick = ()=>{
   dialog.showModal();
 };
 
+function chooseCardRange(build) {
+  const from = $("cardFrom"), to = $("cardTo"), more = $("moreCardCommits");
+  let items, custom = false;
+  function update() {
+    const rows = taggingRange(items,from.value,to.value);
+    const heads = rows.filter(c=>!c.skip).map(c=>c.sha);
+    $("cardScope").textContent = rows.length
+      ? "范围内 "+rows.length+" 条 · 将标注 "+heads.length+" 条 · 跳过 "+(rows.length-heads.length)+" 条"
+      : "当前筛选没有匹配的提交，请调整筛选或加载更多。";
+    $("cardRows").replaceChildren(...rows.map(c=>{
+      const row = el("div");
+      row.append(el("code",c.sha.slice(0,10)),el("span",c.title || "无提交说明"),
+        el("small",c.skip ? "跳过 · "+c.skip : "待标注"));
+      return row;
+    }));
+    build(heads);
+  }
+  function fill() {
+    const start = from.value, end = to.value;
+    items = visibleCommits();
+    for (const menu of [from,to]) {
+      menu.replaceChildren(...items.map(c=>new Option([c.sha.slice(0,10),c.date,c.title].join(" · "),c.sha)));
+      menu.disabled = !items.length;
+    }
+    from.value = custom ? start : items[0]?.sha || "";
+    to.value = custom ? end : items.at(-1)?.sha || "";
+    more.hidden = !repo.more;
+    update();
+  }
+  const change = ()=>{custom=true;update();};
+  from.onchange = to.onchange = change;
+  $("allCardCommits").onclick = ()=>{custom=false;fill();};
+  more.onclick = async ()=>{
+    more.disabled = true;
+    try {
+      await loadMoreCommits();
+      if (from.onchange===change && $("cardTask").open) fill();
+    } catch (e) { $("cardScope").textContent = e.message; }
+    finally { more.disabled = false; }
+  };
+  fill();
+  return update;
+}
+
 async function openCardTask(batch) {
   const target = repo, selected = snapshot;
-  const items = batch ? visibleCommits().filter(c=>!c.card?.error && !commitDetails(c.card).tag) : [selected];
-  if (!items.length) return toast("当前筛选结果中没有待标注的提交。");
-  const heads = items.map(c=>c.sha);
-  const dialog = $("cardTask"), text = $("cardPrompt");
+  const dialog = $("cardTask"), text = $("cardPrompt"), purpose = $("cardPurpose");
+  const copyButton = $("copyCardTask"), reload = $("reloadCards");
+  let prompts, heads, refreshRange, reading = false;
   try {
-    const prompts = await (await fetch("/tasks.json",{cache:"no-store"})).json();
+    prompts = await (await fetch("/tasks.json",{cache:"no-store"})).json();
     if (target!==repo || selected!==snapshot) return;
-    text.value = taggingTask(prompts,repo,heads);
   } catch { return toast("标注任务加载失败，请刷新后再试。"); }
   $("cardTaskTitle").textContent = batch ? "批量标注提交" : "标注当前提交";
-  $("cardScope").textContent = (batch ? "已加载且符合筛选的 "+heads.length+" 条未标注提交" : heads[0].slice(0,10))+
-    "。只生成一句话说明、主标签、阅读优先级和理由，保留人工修改。";
-  $("copyCardTask").textContent = "复制任务";
-  $("copyCardTask").onclick = async ()=>{
-    try { await navigator.clipboard.writeText(text.value); $("copyCardTask").textContent = "已复制"; }
-    catch { text.select(); $("copyCardTask").textContent = "请按 Ctrl+C"; }
+  $("batchOptions").hidden = $("cardSelection").hidden = !batch;
+  $("cardPreview").open = !batch;
+  $("cardSelection").open = false;
+  purpose.value = "";
+  function build(selection) {
+    heads = selection;
+    text.value = heads.length ? taggingTask(prompts,target,heads,purpose.value) : "";
+    copyButton.textContent = "复制任务";
+    copyButton.disabled = $("cardPreview").hidden = !heads.length;
+    reload.disabled = reading || !heads.length;
+  }
+  if (batch) {
+    refreshRange = chooseCardRange(build);
+    purpose.oninput = ()=>build(heads);
+  } else {
+    $("cardScope").textContent = selected.sha.slice(0,10)+" · 只生成一句话说明、主标签、阅读优先级和理由，保留人工修改。";
+    build([selected.sha]);
+  }
+  copyButton.onclick = async ()=>{
+    const task = text.value;
+    try {
+      await navigator.clipboard.writeText(task);
+      if (task===text.value) copyButton.textContent = "已复制";
+    } catch {
+      $("cardPreview").open = true;
+      text.select();
+      copyButton.textContent = "请按 Ctrl+C";
+    }
   };
-  $("reloadCards").onclick = async ()=>{
-    const size = target.cardConfig.pageSize;
-    $("reloadCards").disabled = true;
+  reload.onclick = async function readCards() {
+    const size = target.cardConfig.pageSize, requested = heads;
+    const active = ()=>repo===target && dialog.open && reload.onclick===readCards;
+    reading = reload.disabled = true;
     try {
       const cards = {};
-      for (let i=0;i<heads.length;i+=size) {
-        Object.assign(cards,await api("commit-cards",{path:target.path,heads:heads.slice(i,i+size)}));
+      for (let i=0;i<requested.length;i+=size) {
+        Object.assign(cards,await api("commit-cards",{path:target.path,heads:requested.slice(i,i+size)}));
+        if (!active() || requested!==heads) return;
       }
-      if (repo!==target) return dialog.close();
       for (const c of repo.commits) if (cards[c.sha]) c.card = cards[c.sha];
       if (snapshot && cards[snapshot.sha]) { snapshot.card = cards[snapshot.sha]; showCard(); }
       list();
-      const done = heads.filter(sha=>cards[sha]?.auto?.tag).length;
-      if (done===heads.length) dialog.close();
-      $("cardScope").textContent = "已读取 "+done+" / "+heads.length+" 条标注，剩余提交可稍后再读取。";
-    } catch (e) { $("cardScope").textContent = e.message; }
-    finally { $("reloadCards").disabled = false; }
+      const done = requested.filter(sha=>cards[sha]?.auto?.tag).length;
+      if (done===requested.length) return dialog.close();
+      if (batch) refreshRange();
+      $("cardScope").textContent = "本次读取到 "+done+" / "+requested.length+" 条标注。"+
+        (batch ? $("cardScope").textContent : "请稍后再读取。");
+    } catch (e) {
+      if (active() && requested===heads) $("cardScope").textContent = e.message;
+    } finally {
+      reading = false;
+      if (active()) reload.disabled = !heads.length;
+    }
+  };
+  dialog.onclose = ()=>{
+    text.value = purpose.value = "";
+    purpose.oninput = copyButton.onclick = reload.onclick = null;
+    $("cardFrom").onchange = $("cardTo").onchange = null;
+    $("allCardCommits").onclick = $("moreCardCommits").onclick = null;
   };
   dialog.showModal();
 }
@@ -302,8 +379,9 @@ $("find").onsubmit = e => {
   if (/^[0-9a-f]{7,64}$/i.test(ref)) selectCommit(ref);
   else $("commits").firstElementChild?.click();
 };
-$("more").onclick = async () => {
+async function loadMoreCommits() {
   const target = repo;
+  if (!target?.more || $("more").disabled) return;
   $("more").disabled = true;
   try {
     const page = await api("history", {path:repo.path, offset:repo.commits.length,
@@ -312,9 +390,9 @@ $("more").onclick = async () => {
     repo.commits.push(...page.commits);
     repo.more = page.more;
     list();
-  } catch (e) { showError(e.message); }
-  finally { $("more").disabled = false; }
-};
+  } finally { $("more").disabled = false; }
+}
+$("more").onclick = ()=>loadMoreCommits().catch(e=>showError(e.message));
 
 async function selectCommit(sha) {
   const current = ++version;
@@ -323,7 +401,9 @@ async function selectCommit(sha) {
     const data = await api("preview", {path:repo.path, sha});
     if (version !== current) return;
     snapshot = data;
-    snapshot.card = repo.commits.find(c=>c.sha===data.sha)?.card || {};
+    const record = repo.commits.find(c=>c.sha===data.sha);
+    snapshot.card = record?.card || {};
+    snapshot.reportCount = record?.reportCount;
     showCard();
     list();
     $("empty").hidden = true;

@@ -87,7 +87,7 @@
           <h1 id="title"></h1>
           <section id="commitCard" hidden aria-label="提交说明">
             <div class="card-top">
-              <div id="commitBadges"></div>
+              <span class="card-origin" id="cardOrigin" title="这条提交的标注经过人工修改" hidden>人工</span>
               <strong id="commitSummary"></strong>
               <button id="quickCard" class="link">Agent 标注</button>
               <button id="editCard" class="link">编辑</button>
@@ -300,8 +300,30 @@
   </dialog>
   <dialog id="cardTask" aria-labelledby="cardTaskTitle">
     <h2><span id="cardTaskTitle"></span><button class="icon" data-close aria-label="关闭"><i data-icon="close"></i></button></h2>
-    <p id="cardScope"></p>
-    <textarea id="cardPrompt" rows="12" readonly aria-label="提交标注任务"></textarea>
+    <div id="batchOptions" hidden>
+      <div class="batch-heading">
+        <strong>提交范围</strong>
+        <button class="link" id="allCardCommits">全选</button>
+        <button class="link" id="moreCardCommits">加载更早的提交</button>
+      </div>
+      <p id="cardRangeHint">按左侧筛选结果的顺序选择，包含两端。已有主标签的提交会跳过。</p>
+      <div class="batch-endpoints">
+        <label for="cardFrom">从</label><select id="cardFrom" aria-label="起始提交"></select>
+        <label for="cardTo">到</label><select id="cardTo" aria-label="结束提交"></select>
+      </div>
+      <label for="cardPurpose">阅读目的（选填）</label>
+      <textarea id="cardPurpose" rows="3" placeholder="例如，我想判断渲染重构后有没有变慢，尤其关注计时范围、测试场景和性能基线是否改变。"></textarea>
+      <p class="batch-note">只影响本次的阅读优先级和理由，主标签按实际改动判断。</p>
+    </div>
+    <p id="cardScope" role="status"></p>
+    <details id="cardSelection">
+      <summary>查看提交清单</summary>
+      <div id="cardRows"></div>
+    </details>
+    <details id="cardPreview">
+      <summary>任务预览</summary>
+      <textarea id="cardPrompt" rows="10" readonly aria-label="提交标注任务"></textarea>
+    </details>
     <p>复制到能读取本机仓库的 Agent 窗口。完成后点「读取标注」，也可稍后刷新提交记录。</p>
     <div class="buttons">
       <button class="secondary" id="reloadCards">读取标注</button>

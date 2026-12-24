@@ -47,7 +47,10 @@ def automatic(directory, entries):
     # evidence of what happened in this single commit.
     fallback = {}
     for entry in sorted(entries, key=lambda e: int(e["stamp"].split("-")[0]), reverse=True):
-        _, card, title = report.report_metadata(directory / (entry["name"]+".json"), entry["stamp"])
+        metadata = report.report_metadata(directory / (entry["name"]+".json"), entry["stamp"])
+        if metadata is None:
+            continue
+        _, card, title = metadata
         if card:
             return card, "报告 · " + (entry["label"] or entry["name"])
         if title and not fallback:
@@ -60,7 +63,7 @@ def automatic(directory, entries):
 
 def get(root, sha, listing=None):
     try:
-        directory = report.folder(root, sha)
+        directory = Path(listing["directory"]) if listing else report.folder(root, sha)
         if not directory.is_dir():
             return {}
         entries = (listing or report.listing(root, sha))["entries"]

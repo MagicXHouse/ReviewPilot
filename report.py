@@ -129,23 +129,29 @@ def report_metadata(path, stamp):
     try:
         data = decode_report(read_bytes(path))
         body, snap = data["report"], data["snapshot"]
-        single = snap["head"] == path.parent.name and snap.get("compareMode", "commit") == "commit"
+        if snap["head"] != path.parent.name:
+            return None
+        single = snap.get("compareMode", "commit") == "commit"
         return body.get("style"), body.get("commitCard") if single else None, body["title"] if single else None
     except (ReviewError, ValueError, TypeError, RecursionError):
-        return None, None, None
+        return None
 
 
 def listing(root, head):
     path = folder(root, head)
     entries = []
+    count = 0
     try:
         for f in sorted(path.glob("*.json")):
             if NAME.fullmatch(f.stem) and not f.is_symlink() and f.is_file():
                 stamp = revision(f)
-                entries.append(dict(name=f.stem, stamp=stamp, style=report_metadata(f, stamp)[0], label=read_label(f)))
+                metadata = report_metadata(f, stamp)
+                if metadata is not None:
+                    count += 1
+                entries.append(dict(name=f.stem, stamp=stamp, style=metadata[0] if metadata else None, label=read_label(f)))
     except OSError as exc:
         raise ReviewError("暂时无法读取报告目录。") from exc
-    return dict(directory=str(path), entries=entries, skill=str(SKILL), cli=str(HOME / "report.py"))
+    return dict(directory=str(path), entries=entries, reportCount=count, skill=str(SKILL), cli=str(HOME / "report.py"))
 
 
 def batch(root, mode, objects):

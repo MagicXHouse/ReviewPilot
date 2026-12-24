@@ -521,6 +521,54 @@ test("answers belong to one report and question, stay searchable after archiving
   assert.deepEqual(JSON.parse(data.get(prefix+head+"/two")),[q]);
 });
 
+test("an image-only answer survives archiving and is excluded from batch answers and Agent prompts",()=>{
+  const data = memoryStorage(), prefix = "repo/", head = "c".repeat(40), key = prefix+head+"/r";
+  const original = {number:1,question:"为什么？",part:"overall",understood:false};
+  const item = context.withAnswer(original,"  ",["private-image-id"]);
+  assert.equal(item.answer,undefined);
+  assert.equal(context.needsAnswer({item}),false);
+  assert.equal(context.withAnswer(item,"解释").answerImages[0],"private-image-id");
+  const archived = context.archiveQuestions([item],()=>true,false,10);
+  data.set(key,JSON.stringify(archived));
+  const rows = context.historyEntries(context.localStorage,prefix).entries;
+  assert.equal(context.unansweredRows(rows).length,0);
+  const result = context.importAnswers(context.localStorage,prefix,[{head,question:item.question,answer:"补答",savedAt:20}]);
+  assert.equal(result.added,0);
+  assert.deepEqual(JSON.parse(data.get(key))[0].answerImages,["private-image-id"]);
+  assert.equal(context.questionBatch([item],false,"")[0].answerImages,undefined);
+  assert.ok(!context.analysisPrompt({},rows,true).includes("private-image-id"));
+  const clear = context.withAnswer(item,"",[]);
+  assert.equal(clear.answerImages,undefined);
+  assert.equal(context.needsAnswer({item:clear}),true);
+});
+
+test("saving new answer images cleans up after a stale edit or storage error and keeps the prior originals",async ()=>{
+  const data = memoryStorage(), key = "repo/test", storage = context.localStorage;
+  const item = {number:1,question:"截图？",answerImages:["old","keep"]};
+  const row = {key,item}, blobs = new Map([["old","first"],["keep","second"]]);
+  const page = {$:()=>({}),document:events,window:events};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../web/questions.js"),"utf8"),page);
+  page.imageTransaction = async (mode,operation)=>{
+    assert.equal(mode,"readwrite");
+    operation({add:(blob,id)=>blobs.set(id,blob),delete:id=>blobs.delete(id)});
+  };
+  const next = page.withAnswer(item,"文字",["keep","new"]);
+  const save = ()=>page.saveHistoryAnswer(storage,row,next,new Map([["new","third"]]));
+  data.set(key,JSON.stringify([{...item,answer:"其他窗口的回答"}]));
+  assert.equal(await save(),false);
+  assert.deepEqual([...blobs.keys()],["old","keep"]);
+  data.set(key,JSON.stringify([item]));
+  const write = storage.setItem;
+  storage.setItem = ()=>{throw new Error("quota");};
+  await assert.rejects(save(),/quota/);
+  assert.deepEqual([...blobs.keys()],["old","keep"]);
+  storage.setItem = write;
+  assert.equal(await save(),true);
+  assert.deepEqual([...blobs.keys()],["keep","new"]);
+  assert.deepEqual(JSON.parse(data.get(key))[0].answerImages,["keep","new"]);
+  assert.equal(JSON.parse(data.get(key))[0].answer,"文字");
+});
+
 test("bulk answers fill only matching blanks and leave the history state intact",()=>{
   const data=memoryStorage(), prefix="rp:questions:repo/", head="a".repeat(40), key=prefix+head+"/main";
   const a={number:1,question:"数据在哪？",quote:"位置",archivedAt:40,rewritten:true,createdAt:20};

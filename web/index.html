@@ -269,14 +269,27 @@
       <h2 id="answerTitle">添加回答</h2>
       <p id="answerQuestion"></p>
       <label for="answerInput">详细回答</label>
-      <textarea id="answerInput" rows="10" autofocus aria-describedby="answerHint" placeholder="输入或粘贴这条问题的解答，保留段落和换行。"></textarea>
-      <p id="answerHint">仅保存在本浏览器，不改变问题状态，也不会随任务一起复制。</p>
+      <textarea id="answerInput" rows="7" autofocus aria-describedby="answerHint" placeholder="输入或粘贴回答，也可以只贴截图。"></textarea>
+      <div class="answer-tools">
+        <button type="button" class="link" id="addAnswerImage">＋ 添加图片</button>
+        <input type="file" id="answerImageFile" accept="image/png,image/jpeg,image/webp" multiple hidden>
+        <span>截图后按 Ctrl+V 粘贴，可添加多张</span>
+      </div>
+      <div id="answerImages" class="answer-images" aria-label="回答图片"></div>
+      <p id="answerHint">文字和图片仅保存在本浏览器，不改变问题状态，也不会随任务一起复制。</p>
       <div id="answerError" role="alert"></div>
       <div class="buttons">
         <button class="secondary" type="button" data-close>取消</button>
         <button class="primary" id="saveAnswer">保存回答</button>
       </div>
     </form>
+  </dialog>
+  <dialog id="answerViewer" aria-labelledby="answerViewerTitle">
+    <h2><span id="answerViewerTitle">回答图片</span>
+      <button class="link" id="answerZoom">原始尺寸</button>
+      <button class="icon" data-close aria-label="关闭图片"><i data-icon="close"></i></button>
+    </h2>
+    <div id="answerPicture" tabindex="0"></div>
   </dialog>
   <dialog id="questionEditor" aria-labelledby="questionEditTitle">
     <form id="questionForm">

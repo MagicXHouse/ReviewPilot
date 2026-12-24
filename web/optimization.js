@@ -85,7 +85,9 @@ const optimization = (() => {
     const entries = history();
     if (!entries.length) host.append(note("本浏览器还没有当前仓库的问题。也可以直接添加考题。"));
     for (const {item,sha} of entries) {
-      host.append(fold(sha.slice(0,10)+" · "+item.question,note(item.answer || "尚无回答，选入后请填参考答案。"),
+      const images = answerImageIds(item).length;
+      const hint = images ? "回答中有 "+images+" 张图片，选入题库时只复制文字。" : "";
+      host.append(fold(sha.slice(0,10)+" · "+item.question,note([hint,item.answer || "选入后请填写文字参考答案。"].filter(Boolean).join("\n")),
         button("选为考题",()=>edit({question:item.question,answer:item.answer,scope:{
           head:sha,compareMode:item.compareMode,base:item.base}}))));
     }

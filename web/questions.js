@@ -381,8 +381,12 @@ const readingQuestions = (() => {
           remove.textContent = "确认删除";
           return;
         }
-        items = items.filter(q=>q!==item);
-        persist();
+        const next = items.filter(q=>q!==item);
+        try { writeSaved(next); }
+        catch { return toast("疑问未删除，请刷新后再试。"); }
+        items = next;
+        discardAnswerImages(answerImageIds(item));
+        refresh();
       });
       remove.onblur = ()=>{ remove.textContent = "删除"; };
       actions.append(label,link("编辑",()=>edit(item)),link("归档",()=>archive(q=>q===item)),remove);
@@ -517,14 +521,133 @@ function replaceHistoryItem(storage,row,next) {
   return true;
 }
 
-function withAnswer(item,text) {
+function answerImageIds(item) {
+  return Array.isArray(item.answerImages) ? item.answerImages : [];
+}
+
+function withAnswer(item,text,images=answerImageIds(item)) {
   const next = {...item,answer:text.trim()};
   if (!next.answer) delete next.answer;
+  if (images.length) next.answerImages = images;
+  else delete next.answerImages;
   return next;
 }
 
 function needsAnswer({item}) {
-  return item.answer==null || (typeof item.answer==="string" && !item.answer.trim());
+  return !answerImageIds(item).length && (item.answer==null || (typeof item.answer==="string" && !item.answer.trim()));
+}
+
+// Store the original blobs separately. Question lists remain small and move between
+// reports without copying images. Only open the database for an actual image.
+function imageTransaction(mode,operation) {
+  return new Promise((resolve,reject)=>{
+    const open = indexedDB.open("reviewpilot-answer-images",1);
+    open.onupgradeneeded = ()=>open.result.createObjectStore("images");
+    open.onerror = ()=>reject(open.error);
+    open.onsuccess = ()=>{
+      const db = open.result;
+      let tx;
+      try {
+        tx = db.transaction("images",mode);
+        const request = operation(tx.objectStore("images"));
+        tx.oncomplete = ()=>resolve(request?.result);
+        tx.onabort = ()=>reject(tx.error);
+      } catch (error) {
+        tx?.abort();
+        reject(error);
+      } finally { db.close(); }
+    };
+  });
+}
+
+function discardAnswerImages(ids) {
+  if (!ids.length) return;
+  return imageTransaction("readwrite",store=>{
+    for (const id of ids) store.delete(id);
+  }).catch(()=>toast("部分图片未能从浏览器存储中清除。"));
+}
+
+// Publish the new IDs only after all blobs are durable. A stale edit or full
+// localStorage must leave the previous answer and its images untouched.
+async function saveHistoryAnswer(storage,row,next,files) {
+  if (files.size) await imageTransaction("readwrite",store=>{
+    for (const [id,file] of files) store.add(file,id);
+  });
+  let saved = false;
+  try {
+    saved = replaceHistoryItem(storage,row,next);
+    return saved;
+  } finally {
+    const dropped = saved ? answerImageIds(row.item).filter(id=>!answerImageIds(next).includes(id)) : [...files.keys()];
+    await discardAnswerImages(dropped);
+  }
+}
+
+async function pictureCanvas(blob,limit=Infinity) {
+  const bitmap = await createImageBitmap(blob);
+  try {
+    const canvas = el("canvas");
+    const scale = Math.min(1,limit/Math.max(bitmap.width,bitmap.height));
+    canvas.width = Math.max(1,Math.round(bitmap.width*scale));
+    canvas.height = Math.max(1,Math.round(bitmap.height*scale));
+    canvas.getContext("2d").drawImage(bitmap,0,0,canvas.width,canvas.height);
+    return canvas;
+  } finally { bitmap.close(); }
+}
+
+function viewAnswerImage(blob) {
+  const dialog = $("answerViewer"), box = $("answerPicture"), zoom = $("answerZoom");
+  box.classList.remove("original");
+  box.textContent = "正在读取图片…";
+  zoom.disabled = true;
+  zoom.textContent = "原始尺寸";
+  zoom.onclick = ()=>{
+    zoom.textContent = box.classList.toggle("original") ? "适应窗口" : "原始尺寸";
+  };
+  dialog.onclose = ()=>box.replaceChildren();
+  dialog.showModal();
+  const placeholder = box.firstChild;
+  pictureCanvas(blob).then(canvas=>{
+    if (!placeholder.isConnected) return;
+    box.replaceChildren(canvas);
+    canvas.onclick = zoom.onclick;
+    zoom.disabled = false;
+  }).catch(()=>{
+    if (placeholder.isConnected) box.textContent = "无法打开原图。";
+  });
+}
+
+async function showAnswerImage(host,id,file,remove) {
+  const tile = el("div",undefined,"answer-image");
+  const preview = el("button","读取中…","answer-preview");
+  preview.type = "button";
+  preview.disabled = true;
+  preview.title = "点击放大";
+  preview.setAttribute("aria-label","查看回答图片");
+  tile.append(preview);
+  if (remove) {
+    const del = el("button","×","answer-remove");
+    del.type = "button";
+    del.title = "移除图片";
+    del.setAttribute("aria-label",del.title);
+    del.onclick = ()=>{tile.remove();remove(id);};
+    tile.append(del);
+  }
+  host.append(tile);
+  try {
+    const blob = file || await imageTransaction("readonly",store=>store.get(id));
+    if (!blob || !tile.isConnected) throw new Error();
+    const canvas = await pictureCanvas(blob,remove ? 264 : 1440);
+    preview.replaceChildren(canvas);
+    preview.disabled = false;
+    preview.onclick = ()=>viewAnswerImage(blob);
+  } catch {
+    if (file) {
+      tile.remove();
+      throw new Error("无法读取图片，请重新截图或选择其他图片。");
+    }
+    preview.textContent = "图片已丢失或无法读取";
+  }
 }
 
 function unansweredRows(entries) {
@@ -613,39 +736,100 @@ const questionHistory = (() => {
   const source = $("historySource"), status = $("historyStatus");
   function remove(row) {
     const warning = row.item.archivedAt ? "" : "这条问题也会从阅读疑问中移除。";
-    if (!confirm("永久删除这条问题、原文快照和回答？"+warning+"此操作无法撤销。")) return;
+    if (!confirm("永久删除这条问题、原文快照和回答（含图片）？"+warning+"此操作无法撤销。")) return;
     try {
-      if (replaceHistoryItem(localStorage,row,null)) readingQuestions.storageChanged(row.key);
-      else toast("这条问题已经变更，请重新确认。");
+      if (replaceHistoryItem(localStorage,row,null)) {
+        discardAnswerImages(answerImageIds(row.item));
+        readingQuestions.storageChanged(row.key);
+      } else toast("这条问题已经变更，请重新确认。");
       refresh();
     } catch { toast("删除失败，请检查浏览器存储。"); }
   }
   function editAnswer(row,details) {
     const dialog = $("answerEditor"), input = $("answerInput"), error = $("answerError");
-    const original = row.item.answer || "";
-    $("answerTitle").textContent = original ? "编辑回答" : "添加回答";
+    const form = $("answerForm"), save = $("saveAnswer"), picker = $("answerImageFile"), gallery = $("answerImages");
+    const original = row.item.answer || "", existing = answerImageIds(row.item);
+    const kept = new Set(existing), files = new Map();
+    let pending = 0, saving = false, closed = false;
+    $("answerTitle").textContent = needsAnswer(row) ? "添加回答" : "编辑回答";
     $("answerQuestion").textContent = "#"+row.item.number+"　"+row.item.question;
     error.textContent = "";
     input.value = original;
-    input.oninput = ()=>{
-      $("saveAnswer").disabled = input.value.trim()===original;
-      $("saveAnswer").textContent = original && !input.value.trim() ? "清除回答" : "保存回答";
+    function update() {
+      const changed = files.size || kept.size!==existing.length || input.value.trim()!==original;
+      save.disabled = !!pending || saving || !changed;
+      save.textContent = saving ? "保存中…" : pending ? "读取图片…" :
+        changed && !input.value.trim() && !kept.size && !files.size ? "清除回答" : "保存回答";
+    }
+    function detach(id) {
+      kept.delete(id);
+      files.delete(id);
+      update();
+    }
+    function attach(list) {
+      if (saving) return;
+      error.textContent = "";
+      for (const file of list) {
+        if (!["image/png","image/jpeg","image/webp"].includes(file.type)) {
+          error.textContent = "请选择 PNG、JPEG 或 WebP 图片。";
+          continue;
+        }
+        const id = crypto.randomUUID();
+        files.set(id,file);
+        pending++;
+        showAnswerImage(gallery,id,file,detach).catch(e=>{
+          files.delete(id);
+          if (!closed) error.textContent = e.message;
+        }).finally(()=>{
+          pending--;
+          if (!closed) update();
+        });
+      }
+      update();
+    }
+    for (const id of kept) showAnswerImage(gallery,id,null,detach);
+    input.oninput = update;
+    $("addAnswerImage").onclick = ()=>picker.click();
+    picker.onchange = ()=>{
+      attach(picker.files);
+      picker.value = "";
     };
-    input.oninput();
-    $("answerForm").onsubmit = e=>{
+    dialog.onpaste = event=>{
+      const images = Array.from(event.clipboardData?.files || []).filter(file=>file.type.startsWith("image/"));
+      if (!images.length) return;
+      event.preventDefault();
+      attach(images);
+    };
+    dialog.oncancel = e=>{ if (saving) e.preventDefault(); };
+    dialog.onclose = ()=>{
+      closed = true;
+      gallery.replaceChildren();
+      files.clear();
+      dialog.onpaste = dialog.oncancel = dialog.onclose = null;
+      picker.onchange = input.oninput = form.onsubmit = $("addAnswerImage").onclick = null;
+    };
+    update();
+    form.onsubmit = async e=>{
       e.preventDefault();
-      const next = withAnswer(row.item,input.value);
-      if (!next.answer && (!original || !confirm("清除这条回答？问题和原文快照会保留。"))) return;
-      // Refreshing the page must not undo a deliberate manual clear.
-      if (!next.answer) next.answerClearedAt = Date.now();
+      if (save.disabled) return;
+      const next = withAnswer(row.item,input.value,[...kept,...files.keys()]);
+      if (needsAnswer({item:next})) {
+        if (!confirm("清除这条回答及图片？问题和原文快照会保留。")) return;
+        next.answerClearedAt = Date.now();
+      }
+      saving = form.inert = true;
+      update();
       try {
-        if (!replaceHistoryItem(localStorage,row,next)) {
+        if (!await saveHistoryAnswer(localStorage,row,next,files)) {
           error.textContent = "这条问题或回答已变更。请先复制你的文字，再重新打开核对。";
           return;
         }
       } catch {
-        error.textContent = "回答未保存。请检查浏览器存储，或先复制你的文字。";
+        error.textContent = "回答未保存。请检查浏览器存储空间和权限，或移除图片后重试。";
         return;
+      } finally {
+        saving = form.inert = false;
+        update();
       }
       dialog.close();
       readingQuestions.storageChanged(row.key);
@@ -668,7 +852,8 @@ const questionHistory = (() => {
     const commit = el("code",sha.slice(0,10));
     commit.title = sha;
     meta.append(el("b",questionSources[part]),commit);
-    if (q.answer) meta.append(el("b","有回答","has-answer"));
+    const answered = !needsAnswer(row);
+    if (answered) meta.append(el("b","有回答","has-answer"));
     if (q.commitTitle) meta.append(el("span",q.commitTitle));
     if (time) meta.append(el("time",new Date(time).toLocaleString("zh-CN",{hour12:false})));
     top.append(label,el("strong",q.question),meta);
@@ -676,12 +861,22 @@ const questionHistory = (() => {
     if (part==="overall") body.append(el("div",overallLocation(q)));
     else body.append(el("div",q.location || q.path || questionSources[part]),el("blockquote",q.quote));
     const answer = el("section",undefined,"history-answer");
-    const heading = el("div"), edit = el("button",q.answer ? "编辑回答" : "添加回答","link");
+    const heading = el("div"), edit = el("button",answered ? "编辑回答" : "添加回答","link");
     edit.onclick = ()=>editAnswer(row,details);
     heading.append(el("b","回答"),edit);
     answer.append(heading);
-    for (const block of answerBlocks(q.answer || "暂无回答")) {
+    if (!answered) answer.append(el("p","暂无回答"));
+    for (const block of q.answer ? answerBlocks(q.answer) : []) {
       answer.append(typeof block==="string" ? el("p",block) : claimTable(block));
+    }
+    const ids = answerImageIds(q);
+    if (ids.length) {
+      const gallery = el("div",undefined,"answer-images");
+      answer.append(gallery);
+      details.ontoggle = ()=>{
+        gallery.replaceChildren();
+        if (details.open) for (const id of ids) showAnswerImage(gallery,id);
+      };
     }
     body.append(answer);
     const foot = el("div",undefined,"history-foot");

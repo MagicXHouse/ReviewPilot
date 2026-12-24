@@ -1,0 +1,256 @@
+{
+  "schemaVersion": "1.0",
+  "snapshot": {
+    "base": "1111111111111111111111111111111111111111",
+    "head": "2222222222222222222222222222222222222222",
+    "compareMode": "commit"
+  },
+  "sources": [
+    {
+      "id": "old",
+      "side": "base",
+      "path": "src/discount.ts",
+      "lines": [
+        8,
+        10
+      ]
+    },
+    {
+      "id": "new",
+      "side": "head",
+      "path": "src/discount.ts",
+      "lines": [
+        8,
+        10
+      ]
+    }
+  ],
+  "report": {
+    "type": "report",
+    "style": "通俗直白",
+    "title": "满额优惠包含门槛金额",
+    "commitCard": {
+      "summary": "订单刚好满 100 元时，顾客现在也能享受满额优惠。",
+      "tag": "功能",
+      "priority": "high",
+      "reason": "门槛上的订单实付金额会变化，需确认活动规则是否包含刚好 100 元。"
+    },
+    "fileReviews": [
+      {
+        "path": "src/discount.ts",
+        "priority": "high",
+        "reason": "订单刚好 100 元时实付金额会变，请确认活动规则是否包含等号。",
+        "description": "结账时决定订单能否打折。比较金额时把等于门槛的情况也算进去，刚好满 100 元的顾客现在可以享受优惠。",
+        "links": [
+          {
+            "label": "查看严格满额的影响",
+            "claim": "limit"
+          }
+        ]
+      }
+    ],
+    "lead": [
+      "boundary"
+    ],
+    "brief": {
+      "plan": [
+        {
+          "label": "怎么算满额",
+          "claim": "rule"
+        }
+      ],
+      "examples": [
+        {
+          "label": "顾客凑单",
+          "input": "假设活动满 100 元打折。顾客把 99 元的商品放进购物车，再加一件 1 元的商品，凑到正好 100 元后结账。",
+          "claim": "orders"
+        },
+        {
+          "label": "商家设置了更严格的规则",
+          "input": "假设另一场活动要求订单超过 100 元才能打折。商家沿用同一套结账逻辑，顾客恰好买了 100 元。",
+          "claim": "strict"
+        }
+      ],
+      "focus": [
+        {
+          "title": "严格满额规则也会受到影响",
+          "claim": "limit",
+          "suggestion": "若两种活动并存，给每种活动单独配置等号的处理，多维护一个配置项。",
+          "decision": "是否要同时支持两种满额规则？"
+        }
+      ]
+    },
+    "claims": [
+      {
+        "id": "boundary",
+        "kind": "fact",
+        "text": "让订单正好达到活动门槛时也享受折扣。",
+        "refs": [
+          "new",
+          "old"
+        ]
+      },
+      {
+        "id": "limit",
+        "kind": "inference",
+        "text": "假设两个活动共用结账逻辑，其中一个要求超过门槛。后一种活动会多给折扣。是否有这样的活动仍需对照运营配置，尚未运行结账测试。",
+        "refs": [
+          "new"
+        ],
+        "related": [
+          {
+            "ref": "new",
+            "why": "这里只比较金额，没有区分两种活动。"
+          }
+        ],
+        "searches": [
+          {
+            "scope": "示意 · head 的结账模块",
+            "query": "discount",
+            "result": "只核对了打折入口，未核对线上运营配置。"
+          }
+        ]
+      },
+      {
+        "id": "rule",
+        "kind": "fact",
+        "appendices": [
+          "prices"
+        ],
+        "flow": [
+          {
+            "label": "读取订单金额"
+          },
+          {
+            "label": "与门槛比较",
+            "branches": [
+              {
+                "label": "低于门槛",
+                "detail": "按原价"
+              },
+              {
+                "label": "达到或超过门槛",
+                "detail": "打折"
+              }
+            ]
+          }
+        ],
+        "text": "结账时比较订单金额和活动门槛。以前只有金额更高才通过，现在相等也通过。",
+        "refs": [
+          "old",
+          "new"
+        ]
+      },
+      {
+        "id": "orders",
+        "kind": "derivation",
+        "text": "以前要求超过 100 元，顾客凑到 100 元仍要付原价。现在结账时等于门槛也能打折。\n\n若移除那件 1 元的商品，剩下 99 元，两版都不打折。",
+        "refs": [
+          "old",
+          "new"
+        ]
+      },
+      {
+        "id": "strict",
+        "kind": "derivation",
+        "text": "新规则会让刚好 100 元的订单也打折。若订单是 101 元，两版都会打折。",
+        "refs": [
+          "old",
+          "new"
+        ],
+        "links": [
+          {
+            "label": "两种规则能否共用",
+            "claim": "limit"
+          }
+        ]
+      },
+      {
+        "id": "why",
+        "kind": "derivation",
+        "text": "如果活动承诺“满 100 元打折”，旧规则就会漏掉刚好凑够 100 元的顾客。",
+        "refs": [
+          "old",
+          "new"
+        ]
+      },
+      {
+        "id": "api",
+        "kind": "fact",
+        "text": "这次只改了判断订单金额的条件。调用方沿用原来的结账流程即可，无需额外开启优惠。",
+        "refs": [
+          "old",
+          "new"
+        ]
+      },
+      {
+        "id": "effect",
+        "kind": "derivation",
+        "text": "使用这个判断的活动都会包含刚好满额的订单。金额高于或低于门槛时，结果与以前一致。",
+        "refs": [
+          "old",
+          "new"
+        ]
+      },
+      {
+        "id": "cases",
+        "kind": "derivation",
+        "text": "假设门槛为 100 元，只在恰好满额时结果不同。",
+        "table": {
+          "columns": [
+            "订单金额",
+            "修改前",
+            "修改后"
+          ],
+          "rows": [
+            [
+              "99 元",
+              "原价",
+              "原价"
+            ],
+            [
+              "100 元",
+              "原价",
+              "打折"
+            ],
+            [
+              "101 元",
+              "打折",
+              "打折"
+            ]
+          ]
+        },
+        "refs": [
+          "old",
+          "new"
+        ]
+      }
+    ],
+    "glossary": [
+      {
+        "term": "门槛",
+        "definition": "订单获得折扣所需达到的金额。",
+        "example": "活动写满 100 元，刚好 100 元也应算满额。",
+        "appendix": "prices"
+      }
+    ],
+    "appendices": [
+      {
+        "id": "prices",
+        "category": "测试场景",
+        "title": "门槛两侧的结账结果",
+        "claims": [
+          "cases"
+        ]
+      }
+    ],
+    "pages": [],
+    "gaps": [],
+    "overview": {
+      "background": "why",
+      "knowledge": [],
+      "interfaces": "api",
+      "impact": "effect"
+    }
+  }
+}

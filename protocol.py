@@ -103,8 +103,12 @@ COMMIT_TAGS = ("功能", "重构", "性能", "修复", "防护", "测试", "诊�
 COMMIT_PRIORITIES = {"high": "重点阅读", "medium": "一般阅读", "low": "快速浏览"}
 CARD_LINE = dict(text(320), pattern=r"^[^\r\n]+$")
 COMMIT_CARD = obj(summary=CARD_LINE, tag=one(*COMMIT_TAGS), priority=one(*COMMIT_PRIORITIES), reason=CARD_LINE)
+SECTION = obj(title=text(160), claims=many(ID), **{"highlight?": dict(type="boolean"),
+              "suggestion?": prose(), "decision?": prose()})
 REPORT = obj(type=one("report"), title=text(160), lead=many(ID, 1, 10),
              **{"commitCard?": COMMIT_CARD},
+             **{"sections?": many(SECTION, 0),
+                "secondaryTags?": dict(many(one(*COMMIT_TAGS), 0, len(COMMIT_TAGS)-1), uniqueItems=True)},
              **{"generation?": obj(prompt=SHA, model=text(128))},
              claims=many(CLAIM, 1, 640), pages=many(PAGE, 0, 80),
              **{"style?": one(*REPORT_STYLES), "background?": BACKGROUND, "glossary?": many(TERM, 1, 80), "revision?": REVISION},
@@ -140,7 +144,7 @@ def shape(value, spec, path="$"):
         require(value in spec["enum"], f"{path} 应为 {' / '.join(spec['enum'])}。")
         return
     kind = spec["type"]
-    types = dict(object=dict, array=list, string=str, integer=int)
+    types = dict(object=dict, array=list, string=str, integer=int, boolean=bool)
     require(type(value) is types[kind], f"{path} 需要 {kind}。")
     if kind == "object" and "properties" in spec:
         for key in spec["required"]:
@@ -157,6 +161,8 @@ def shape(value, spec, path="$"):
         require(lo <= len(value) <= hi, f"{path} 元素数量应为 {lo} 至 {hi}。")
         for index, element in enumerate(value):
             shape(element, spec["items"], f"{path}[{index}]")
+        if spec.get("uniqueItems"):
+            require(len(set(value)) == len(value), f"{path} 存在重复项。")
     elif kind == "string":
         require(value.strip() and "\0" not in value and
                 ("maxLength" not in spec or len(value) <= spec["maxLength"]),
@@ -180,6 +186,11 @@ def require_file_priorities(reviews, paths):
 
 
 def summary_claims(report):
+    if "sections" in report:
+        yield from report["lead"]
+        for section in report["sections"]:
+            yield from section["claims"]
+        return
     overview, brief = report.get("overview"), report.get("brief")
     if overview:
         yield report["lead"][0]
@@ -208,12 +219,24 @@ def validate(data):
     paths = [item["path"] for item in report.get("fileReviews", [])]
     require(len(paths) == len(set(paths)), "fileReviews 中有重复的文件路径。")
     overview = report.get("overview")
-    require(overview or report["pages"], "没有旧章节的报告需要填写 overview。")
+    flexible = "sections" in report
+    require(flexible or overview or report["pages"], "缺少摘要 sections 或旧版 overview。")
+    if flexible:
+        require(not {"overview", "brief", "background"}.intersection(report),
+                "sections 不能与旧版 overview、brief、background 混用，请将有效内容迁入新摘要。")
+        require("fileReviews" in report and len(report["lead"]) == 1, "sections 需要 fileReviews 和单条 lead。")
+        if data["snapshot"].get("compareMode") == "range":
+            require("commitCard" not in report, "区间报告不能给末次提交填写 commitCard。")
+        else:
+            require("commitCard" in report, "单提交新版摘要需要 commitCard。")
+    if "secondaryTags" in report:
+        require(flexible and "commitCard" in report, "secondaryTags 仅用于新版单提交报告。")
+        require(report["commitCard"]["tag"] not in report["secondaryTags"], "secondaryTags 不能重复主标签。")
     if overview:
         require("brief" in report and "fileReviews" in report, "overview 需要 brief 和 fileReviews。")
     for item in report.get("fileReviews", []):
         require(("priority" in item) == ("reason" in item), "文件评级和理由必须同时提供。")
-        require("description" in item or (not overview and "reason" in item),
+        require("description" in item or (not flexible and not overview and "reason" in item),
                 f"fileReviews 缺少修改说明 description，文件 {item['path']}。")
     blocks = [b for page in report["pages"] for b in page["blocks"]]
     sources = indexed(data["sources"], "sources")
@@ -222,7 +245,7 @@ def validate(data):
     if "readingPath" in report:
         route = [pid for step in report["readingPath"] for pid in step["pages"]]
         require(route == list(pages), "readingPath 要按精读顺序覆盖全部章节，每章恰好出现一次。")
-    if "readingPath" in report or "brief" in report:
+    if flexible or "readingPath" in report or "brief" in report:
         intro = claims.get(report["lead"][0])
         require(intro and intro["kind"] != "open", "lead 首项应引用有依据的提交概述。")
     targets = {"root", *pages, *claims, *indexed(blocks, "blocks")}
@@ -273,6 +296,11 @@ def validate(data):
             require(aid in appendices, f"引用了不存在的附录 {aid}。")
     for ref in report["lead"]:
         claim(ref, "lead")
+    for section in report.get("sections", []):
+        for ref in section["claims"]:
+            claim(ref, "sections")
+            require(claims[ref]["kind"] != "open", f"sections 引用的 {ref} 需有依据。")
+        require("decision" not in section or "suggestion" in section, "sections 提出取舍时需要给出建议和代价。")
     if overview:
         require("verification" in overview or "focus" in report["brief"], "旧版 overview 需要 verification。")
         for ref in [overview["background"], *overview["knowledge"], overview["interfaces"], overview["impact"]]:
@@ -291,6 +319,7 @@ def validate(data):
     visible = list(summary_claims(report))
     if "focus" in report.get("brief", {}):
         require(overview and len(report["lead"]) == 1, "brief.focus 需要 overview 和单条 lead。")
+    if flexible or "focus" in report.get("brief", {}):
         homes = visible + [cid for a in appendices.values() for cid in a["claims"]]
         require(len(homes) == len(set(homes)), "每个结论只展开一次，其他位置请使用 links 或 appendices。")
     for owner in [*claims.values(), *report.get("fileReviews", [])]:
@@ -303,9 +332,11 @@ def validate(data):
         rev = report["revision"]
         require(rev["head"] != data["snapshot"]["head"], "继承来源不能是当前提交。")
         for update in rev["updates"]:
-            require(update["page"] in pages or (overview and update["page"] == "summary"),
+            require(update["page"] in pages or ((flexible or overview) and update["page"] == "summary"),
                     "revision.updates 应指向本版章节或新版摘要 summary。")
             claim(update["claim"], "revision.updates", "head")
+            if flexible and update["page"] == "summary":
+                require(update["claim"] in visible, "revision.updates 的 summary 结论必须出现在正文。")
         for item in rev.get("confirmed", []):
             source(item["ref"], "revision.confirmed")
     checks = {block["id"] for block in blocks if block["type"] == "check"}

@@ -7,14 +7,18 @@ import re
 from datetime import datetime
 
 import report
-from protocol import require
+from protocol import COMMIT_TAGS, require
 from repository import ReviewError, git
 
 TASKS = "web/tasks.json"
 GUIDE = "skills/reviewpilot/"
-DOCS = ("SKILL.md", "references/components.md", "references/minimal.json")
+CORE_DOCS = ("SKILL.md", "references/components.md", "references/minimal.json")
+ANGLES = {f"references/angles/{tag}.md": tag for tag in COMMIT_TAGS}
+DOCS = (*CORE_DOCS, *ANGLES)
 FILES = (TASKS, *(GUIDE + name for name in DOCS))
 TITLES = {
+    "create.routing": "按标签选择讲解重点", "tagHints": "已有标注与自动分类",
+    **{path: f"{tag}类讲解" for path, tag in ANGLES.items()},
     "create.card": "提交说明与阅读优先级", "tagging": "独立标注提交",
     "create.reader": "讲解方式", "create.brief": "方案与场景", "create.action": "生成任务",
     "create.detail": "精读说明", "create.priorities": "阅读优先级", "clarity": "表述要求",
@@ -86,15 +90,19 @@ def load(meta, state, current):
         create = tasks["create"]
         if reader is not None:
             create["reader"] = reader
-        docs = {name: files[GUIDE + name] for name in DOCS}
+        docs = {name: files[GUIDE + name] for name in CORE_DOCS}
+        docs.update({name: files[GUIDE + name] for name in ANGLES if GUIDE + name in files})
         sample = json.loads(docs["references/minimal.json"])["report"]
-        if "focus" in sample.get("brief", {}):
+        if "sections" in sample:
+            require(ANGLES.keys() <= docs.keys(), "该版本的标签专项指南不完整。")
+            layout = "sections"
+        elif "focus" in sample.get("brief", {}):
             layout = "focus"
         elif "overview" in sample:
             layout = "summary"
         else:
             layout = "chapters"
-        parts = [create["action"], tasks.get("clarity"), create.get("reader"), files.get("inline"),
+        parts = [create["action"], tasks.get("clarity"), create.get("routing"), create.get("reader"), files.get("inline"),
                  create.get("brief"), create.get("detail"), create.get("card"), create.get("priorities")]
         require(all(isinstance(s, str) for s in parts if s), "历史写作提示词格式不兼容。")
         return dict(meta=meta, tasks=tasks, docs=docs, layout=layout, inline=files.get("inline", ""),

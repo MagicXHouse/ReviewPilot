@@ -16,7 +16,8 @@ import protocol
 import report
 from repository import ReviewError
 
-EXAMPLE = report.HOME / "skills/reviewpilot/references/minimal.json"
+EXAMPLE = Path(__file__).with_name("legacy-summary.json")
+CURRENT = report.HOME / "skills/reviewpilot/references/minimal.json"
 
 
 def sample():
@@ -24,6 +25,50 @@ def sample():
 
 
 class ContractTests(unittest.TestCase):
+    def test_tagged_sections_are_optional_in_number_but_must_be_grounded(self):
+        doc = json.loads(CURRENT.read_text(encoding="utf-8"))
+        body = doc["report"]
+        body["secondaryTags"] = ["性能", "防护"]
+        protocol.validate(doc)
+        self.assertEqual(list(protocol.summary_claims(body)), ["boundary", "orders", "rule", "limit"])
+        for tags in (["功能"], ["试验"], ["诊断","诊断"]):
+            with self.subTest(tags=tags), self.assertRaisesRegex(ReviewError, "secondaryTags"):
+                protocol.validate({**doc, "report": dict(body, secondaryTags=tags)})
+        for change, error in (({"claims":[]}, "claims"), ({"claims":["missing"]}, "不存在"),
+                              ({"claims":["boundary"]}, "只展开一次"), ({"highlight":"true"}, "boolean"),
+                              ({"claims":["cases"]}, "只展开一次"), ({"decision":"选择哪种？"}, "建议")):
+            invalid = copy.deepcopy(doc)
+            invalid["report"]["sections"][0].update(change)
+            with self.subTest(change=change), self.assertRaisesRegex(ReviewError, error):
+                protocol.validate(invalid)
+        with self.assertRaisesRegex(ReviewError,"混用"):
+            protocol.validate({**doc, "report":dict(body,background={"scenario":"旧版"})})
+        doc["snapshot"]["compareMode"] = "range"
+        with self.assertRaisesRegex(ReviewError, "末次提交"):
+            protocol.validate(doc)
+        del body["commitCard"], body["secondaryTags"]
+        protocol.validate(doc)
+        body["sections"] = []
+        body["claims"] = [body["claims"][0]]
+        del body["fileReviews"][0]["links"], body["appendices"], body["glossary"]
+        protocol.validate(doc)
+        self.assertEqual(list(protocol.summary_claims(body)), ["boundary"])
+
+    def test_tag_guides_are_part_of_current_template_and_history(self):
+        rules, _ = evaluation.template()
+        version = prompt_history.load({"id":"current"}, {}, {"reader":rules["create"]["reader"]})
+        self.assertEqual(version["layout"], "sections")
+        self.assertIn(rules["create"]["routing"], version["writing"])
+        for tag in protocol.COMMIT_TAGS:
+            name = f"references/angles/{tag}.md"
+            self.assertIn(name, version["docs"]["SKILL.md"])
+            self.assertIn(tag, version["docs"][name])
+        prior = copy.deepcopy(version)
+        prior["docs"]["references/angles/防护.md"] = "上次的防护提示词"
+        changes = prompt_history.compare({"A":prior, "B":version})
+        self.assertTrue(changes["comparable"])
+        self.assertEqual(changes["changes"][0]["title"], "防护类讲解")
+
     def test_focus_rejects_orphans_and_duplicate_homes(self):
         doc = json.loads(EXAMPLE.read_text(encoding="utf-8"))
         for field, value, error in (
@@ -50,6 +95,7 @@ class ContractTests(unittest.TestCase):
     def test_example_and_cli_schema(self):
         protocol.validate(sample())
         protocol.validate(json.loads(EXAMPLE.read_text(encoding="utf-8")))
+        protocol.validate(json.loads(CURRENT.read_text(encoding="utf-8")))
         self.assertEqual(json.loads(json.dumps(protocol.SCHEMA)), protocol.SCHEMA)
 
     def test_reading_path_matches_the_complete_chapter_order(self):
@@ -533,7 +579,7 @@ class ReaderTests(unittest.TestCase):
         with self.assertRaisesRegex(ReviewError, "等待"):
             call("prepare", state, run=rid)
         path = evaluation.run_dir(self.repo, rid)
-        doc = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+        doc = json.loads(CURRENT.read_text(encoding="utf-8"))
         doc["snapshot"] = self.doc["snapshot"]
         for side in ("A", "B"):
             evaluation.save(path / side / "0.json", doc)
@@ -591,6 +637,37 @@ class ReaderTests(unittest.TestCase):
         with self.assertRaisesRegex(ReviewError, "没有这轮"):
             act("run", run="../other")
         self.assertNotEqual(act("active")["reader"], run["B"])
+
+    def test_upgrade_to_sections_and_polish_keep_old_backup_and_current_structure(self):
+        old = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+        old["snapshot"] = self.doc["snapshot"]
+        self.write(old)
+        draft = report.make_draft(self.output, self.read()["version"])
+        with self.assertRaisesRegex(ReviewError,"report.sections"):
+            report.apply_draft(self.repo, self.sha, "main", draft, require_sections=True)
+        doc = json.loads(CURRENT.read_text(encoding="utf-8"))
+        doc["snapshot"] = self.doc["snapshot"]
+        doc["report"]["secondaryTags"] = ["测试","防护"]
+        draft.write_text(json.dumps(doc))
+        backup = report.apply_draft(self.repo, self.sha, "main", draft, require_sections=True, require_card=True)
+        self.assertEqual(json.loads(backup.read_bytes()), old)
+        version = self.read()["version"]
+        updated = report.make_draft(self.output, version, polish="summary")
+        sections = doc["report"]["sections"]
+        sections[0]["title"] = "哪些金额能打折？"
+        sections[1]["suggestion"] = "分开配置规则，要多维护一项配置。"
+        doc["report"]["claims"][1]["text"] = "顾客凑到 100 元也能打折。"
+        sections.reverse()
+        updated.write_text(json.dumps(doc))
+        with self.assertRaisesRegex(ReviewError,"润色"):
+            report.apply_draft(self.repo,self.sha,"main",updated,polish="summary")
+        sections.reverse()
+        updated.write_text(json.dumps(doc))
+        report.apply_draft(self.repo,self.sha,"main",updated,polish="summary")
+        self.assertEqual(self.read()["report"]["sections"], sections)
+        doc["report"]["fileReviews"] = []
+        with self.assertRaisesRegex(ReviewError, "修改说明"):
+            report.verify_report(self.repo, self.sha, json.dumps(doc).encode())
 
     def test_summary_without_chapters_requires_bound_claims_and_complete_descriptions(self):
         doc = json.loads(EXAMPLE.read_text(encoding="utf-8"))
@@ -873,6 +950,25 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(list(self.output.parent.iterdir()), [sibling])
         self.assertEqual(current.read_bytes(), b"current report")
         self.assertEqual(sibling.read_bytes(), b"another report")
+
+    def test_inherit_into_sections_checks_summary_links_and_target_evidence(self):
+        head, info, target = self.rewrite()
+        old = self.read()
+        draft = inheritance.prepare(target, info, old)
+        rev = json.loads(draft.read_bytes())["report"]["revision"]
+        rev["confirmed"] = [dict(ref="new", reason="门槛变成 90，仍在第 8 行。")]
+        rev["updates"] = [dict(page="summary", claim="cases")]
+        doc = json.loads(CURRENT.read_text(encoding="utf-8"))
+        doc["snapshot"] = info["snapshot"]
+        doc["report"]["revision"] = rev
+        draft.write_text(json.dumps(doc))
+        with self.assertRaisesRegex(ReviewError, "正文"):
+            inheritance.publish(target, draft, self.repo, info, old, require_sections=True)
+        rev["updates"][0]["claim"] = "boundary"
+        updated = json.dumps(doc, ensure_ascii=False).replace("100 元", "90 元").replace("99 元", "89 元")
+        draft.write_text(updated.replace("101 元", "91 元"), encoding="utf-8")
+        inheritance.publish(target, draft, self.repo, info, old, require_sections=True)
+        self.assertEqual(report.load_report(self.repo, head, "main")["report"]["revision"], rev)
 
     def test_inherit_requires_review_and_never_overwrites(self):
         head, info, target = self.rewrite()

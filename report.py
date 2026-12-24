@@ -338,8 +338,9 @@ def decode_report(raw):
     return data
 
 
-def verify_report(root, head, raw, *, require_priorities=False, require_card=False):
+def verify_report(root, head, raw, *, require_priorities=False, require_card=False, require_sections=False):
     data = decode_report(raw)
+    require(not require_sections or "sections" in data["report"], "请按新模板填写 report.sections，按需分章。")
     snap = data["snapshot"]
     require(snap["head"] == head == resolve(root, head), "报告 head 与当前提交不一致。")
     parents = git(root, "show", "-s", "--format=%P", "--no-show-signature", head, "--").split()
@@ -353,13 +354,14 @@ def verify_report(root, head, raw, *, require_priorities=False, require_card=Fal
         require(base and base != head and resolve(root, base) == base, "请指定有效的比较起点。")
         git(root, "merge-base", "--is-ancestor", base, head)
     ratings = data["report"].get("fileReviews", [])
-    if require_priorities or ratings or "overview" in data["report"]:
+    summary = "overview" in data["report"] or "sections" in data["report"]
+    if require_priorities or ratings or summary:
         changed = {item["path"] for item in changes(root, head, base)}
         for item in ratings:
             require(item["path"] in changed, f"fileReviews 的 {item['path']} 不在报告比较范围内。")
         if require_priorities:
             require_file_priorities(ratings, changed)
-        if "overview" in data["report"]:
+        if summary:
             missing = changed - {item["path"] for item in ratings}
             require(not missing, "以下文件缺少修改说明 " + "、".join(sorted(missing)[:8]))
     snippets = excerpts(root, data)
@@ -375,6 +377,10 @@ def polish_structure(raw, scope):
         body.pop("style", None)
         body.pop("title")
         ids = set(summary_claims(body))
+        for section in body.get("sections", []):
+            for key in ("title", "suggestion", "decision"):
+                if key in section:
+                    section[key] = ""
         if "overview" not in body and "background" in body:
             body["background"].pop("scenario")
         for appendix in body.get("appendices", []):
@@ -429,7 +435,8 @@ def make_draft(target, expected, *, polish=None):
     return Path(draft.name)
 
 
-def apply_draft(root, head, name, draft, *, resolved=None, polish=None, require_priorities=False, require_card=False):
+def apply_draft(root, head, name, draft, *, resolved=None, polish=None, require_priorities=False, require_card=False,
+                require_sections=False):
     target = location(root, head, name)
     draft = Path(draft).absolute()
     purpose = re.escape(draft_purpose(polish))
@@ -438,7 +445,8 @@ def apply_draft(root, head, name, draft, *, resolved=None, polish=None, require_
             "请使用当前报告的 --draft 命令返回的草稿路径。")
     expected = match.group(1)
     raw = read_bytes(draft)
-    data = verify_report(root, head, raw, require_priorities=require_priorities, require_card=require_card)
+    data = verify_report(root, head, raw, require_priorities=require_priorities, require_card=require_card,
+                         require_sections=require_sections)
     original = read_bytes(target)
     require(hashlib.sha256(original).hexdigest() == expected, "报告已被修改，未覆盖。")
     old = verify_report(root, head, original)
@@ -461,7 +469,9 @@ def apply_draft(root, head, name, draft, *, resolved=None, polish=None, require_
     revision_info = data["report"].get("revision", {})
     for key in ("head", "name", "version", "files", "affected"):
         require(original_revision.get(key) == revision_info.get(key), "不能改写报告的继承来源。")
-    require("overview" not in old["report"] or "overview" in data["report"], "草稿遗漏了 AI 摘要。")
+    if "sections" not in data["report"]:
+        require("sections" not in old["report"] and ("overview" not in old["report"] or "overview" in data["report"]),
+                "草稿遗漏了 AI 摘要。")
     ids = {p["id"] for p in data["report"]["pages"]}
     require(all(p["id"] in ids for p in old["report"]["pages"]), "请保留原章节 ID，以便恢复阅读进度。")
     reviewed = {item["path"] for item in data["report"].get("fileReviews", [])}
@@ -527,6 +537,7 @@ def main():
     result.add_argument("--polish", choices=("summary", "files", "all"), help="仅润色摘要、文件说明或两者")
     parser.add_argument("--require-priorities", action="store_true", help="校验每个变更文件都有阅读优先级和理由")
     parser.add_argument("--require-card", action="store_true", help="单提交报告必须有一句话说明、主标签、阅读优先级和理由")
+    parser.add_argument("--require-sections", action="store_true", help="完整报告使用按需分章的摘要")
     parser.add_argument("--schema", action="store_true", help="输出完整 JSON Schema")
     args = parser.parse_args()
     if args.schema:
@@ -538,8 +549,8 @@ def main():
         parser.error("新建报告请指定 --new AGENT，已有报告请指定 --name NAME")
     if args.label is not None and args.new is None:
         parser.error("--label 仅用于 --new，已有报告请在阅读器里重命名")
-    if (args.require_priorities or args.require_card) and (args.new or args.prepare or args.draft):
-        parser.error("--require-priorities 和 --require-card 用于校验报告或发布修改草稿")
+    if (args.require_priorities or args.require_card or args.require_sections) and (args.new or args.prepare or args.draft):
+        parser.error("--require-priorities、--require-card 和 --require-sections 用于校验报告或发布修改草稿")
     if args.polish and args.draft is None and args.apply is None:
         parser.error("--polish 只能配合 --draft 或 --apply 使用")
     if args.resolved is not None and args.apply is None:
@@ -558,7 +569,8 @@ def main():
             return
         if args.apply is not None:
             result = apply_draft(root, head, args.name, args.apply, resolved=args.resolved,
-                                 polish=args.polish, require_priorities=args.require_priorities, require_card=args.require_card)
+                                 polish=args.polish, require_priorities=args.require_priorities, require_card=args.require_card,
+                                 require_sections=args.require_sections)
             print(f"已更新 {target}，旧版备份在 {result}")
             return
         if args.prepare:
@@ -566,7 +578,7 @@ def main():
             print(target)
         else:
             data = verify_report(root, head, read_bytes(target), require_priorities=args.require_priorities,
-                                 require_card=args.require_card)
+                                 require_card=args.require_card, require_sections=args.require_sections)
             ratings = data["report"].get("fileReviews", [])
             ranked = sum("priority" in f for f in ratings)
             total = len(changes(root, head, data["snapshot"]["base"]))

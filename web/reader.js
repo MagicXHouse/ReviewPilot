@@ -97,12 +97,22 @@ function taggingTask(prompts,project,heads,purpose="") {
     " --head HEAD_SHA --summary 'SUMMARY' --tag 'TAG' --priority 'PRIORITY' --reason 'REASON'"].join("\n\n");
 }
 
-function writingInstructions(prompts, kind, questions) {
+function reportTagHint(hints, scope, card, tags) {
+  if (scope.compareMode==="range") return hints.range;
+  const manual = card?.manual?.tag;
+  const tag = manual || card?.auto?.tag;
+  if (!tag || !tags?.includes(tag)) return hints.unknown;
+  return (manual ? hints.manual : hints.auto).replaceAll("{tag}",tag);
+}
+
+function writingInstructions(prompts, kind, questions, hint="") {
   const rules = [questions ? prompts[kind].questions.action : prompts[kind].action];
   // Polishing and priority-only tasks must stay within their narrower scope.
   if (kind==="polish" || kind==="rate") return rules;
   rules.push(prompts.clarity);
   if (!questions && ["create","inherit","upgrade"].includes(kind)) {
+    rules.push(prompts.create.routing);
+    if (hint) rules.push(hint);
     rules.push(prompts.create.reader,prompts.create.brief,prompts.create.detail,prompts.create.card);
   } else if (kind==="files") {
     rules.push(prompts.create.detail);
@@ -932,6 +942,20 @@ const reader = (() => {
       section.append(story);
     }
   }
+  function renderChoices(row,item) {
+    for (const [label,value] of [["建议",item.suggestion],["需要你决定",item.decision]]) {
+      if (value) row.append(all(el("p",undefined,"focus-choice"),[el("b",label),value]));
+    }
+  }
+  function renderSections(section,items) {
+    for (const item of items) {
+      const row = el("section",undefined,item.highlight || item.decision ? "focus-item" : "");
+      row.dataset.claim = item.claims[0];
+      row.append(el("h3",item.title),...item.claims.map(id=>briefText(id)));
+      renderChoices(row,item);
+      section.append(row);
+    }
+  }
   function renderFocus(section,items) {
     if (!items?.length) return;
     section.append(el("h3","值得关注的地方"));
@@ -939,9 +963,7 @@ const reader = (() => {
       const row = el("section",undefined,"focus-item");
       row.dataset.claim = item.claim;
       row.append(el("h4",item.title),briefText(item.claim));
-      for (const [label,value] of [["建议",item.suggestion],["需要你决定",item.decision]]) {
-        if (value) row.append(all(el("p",undefined,"focus-choice"),[el("b",label),value]));
-      }
+      renderChoices(row,item);
       section.append(row);
     }
   }
@@ -958,18 +980,25 @@ const reader = (() => {
     }
   }
   function renderSummary() {
-    const {lead,revision,gaps,title,overview,background,brief,note} = displayed.report;
+    const {lead,revision,gaps,title,overview,background,brief,note,sections,secondaryTags} = displayed.report;
     const section = el("div",undefined,"summary-content");
     rangeNote(section);
-    const heading = all(el("div",undefined,"brief-heading"),[el("b","修改目的")]);
-    if (brief?.focus?.length) {
-      const jump = summaryLinks([{claim:brief.focus[0].claim,label:brief.focus.length+" 项值得关注"}]);
+    const heading = el("div",undefined,"brief-heading");
+    if (!sections) heading.append(el("b","修改目的"));
+    if (secondaryTags?.length) heading.append(el("span","同时关注 · "+secondaryTags.join("、")));
+    const focus = sections ? sections.filter(s=>s.highlight || s.decision).map(s=>s.claims[0])
+      : brief?.focus?.map(item=>item.claim);
+    if (focus?.length) {
+      const jump = summaryLinks([{claim:focus[0],label:focus.length+" 项值得关注"}]);
       heading.append(jump.firstChild);
     }
-    section.append(heading,el("h2",title));
+    if (heading.childElementCount) section.append(heading);
+    section.append(el("h2",title));
     if (note) section.append(el("p",note,"legacy-note"));
     section.append(briefText(lead[0]));
-    if (overview) {
+    if (sections) {
+      renderSections(section,sections);
+    } else if (overview) {
       section.append(el("h3","业务背景"),briefText(overview.background));
       if (overview.knowledge.length) {
         section.append(el("h3","先了解这几个概念"));
@@ -990,7 +1019,7 @@ const reader = (() => {
         if (!paragraph.hidden) effects.append(all(el("div"),[el("b",label),paragraph]));
       }
       section.append(effects);
-    } else {
+    } else if (!sections) {
       const legacy = el("div",undefined,"legacy-brief");
       legacy.append(el("span",displayed.backup ? "旧版报告保留原文。" : "旧版报告保留原文。升级可补全摘要和逐文件说明。"));
       if (!displayed.backup) legacy.append(button("请 Agent 更新",()=>task("upgrade")));
@@ -1017,7 +1046,7 @@ const reader = (() => {
     for (const change of rev.updates) {
       const page = change.page==="summary" ? null : displayed.report.pages.find(p=>p.id===change.page);
       const c = claims.get(change.claim);
-      if (displayed.report.brief?.focus && section.querySelector('[data-claim="'+c.id+'"]')) {
+      if ((displayed.report.sections || displayed.report.brief?.focus) && section.querySelector('[data-claim="'+c.id+'"]')) {
         box.append(summaryLinks([{claim:c.id,label:"查看本版更新 · "+c.text.slice(0,30)+(c.text.length>30 ? "…" : "")}]));
         continue;
       }
@@ -1276,6 +1305,8 @@ const reader = (() => {
       const kind = options.value;
       const creating = kind==="create";
       const polishing = kind==="polish";
+      const fullReport = !questions && (creating || inheriting || kind==="upgrade");
+      const tagHint = fullReport ? reportTagHint(prompts.tagHints,snap,target.card,repo.cardConfig?.tags) : "";
       const customize = general || inheriting || kind==="files" || !!questions;
       const profile = readProfile();
       if (lastKind!==kind) {
@@ -1301,15 +1332,16 @@ const reader = (() => {
         : kind==="upgrade"
         ? "重新核实内容并更新当前报告。保留旧版备份和阅读进度。"
         : creating ? "生成 AI 摘要和逐文件修改说明，按 Agent、风格和时间标记。已有报告保留。" : "";
+      if (tagHint) $("upgradeHint").textContent += " "+tagHint;
       $("upgradeHint").hidden = !$("upgradeHint").textContent;
       const instruction = [
         "请按 ReviewPilot 的规范工作。先读 " + info.skill + "，无需通读工具工程。",
         "只读目标仓库 " + quotePath(targetRepo),
         "固定比较范围 " + quote({base:snap.base,head:snap.head,compareMode:snap.compareMode || "commit"}),
-        ...writingInstructions(prompts,kind,questions),
+        ...writingInstructions(prompts,kind,questions,tagHint),
         ...materialInstructions(polishing ? [] : [...materials.values()],prompts,kind)
       ];
-      if (promptVersion && ["create","inherit","upgrade"].includes(kind)) {
+      if (promptVersion && fullReport) {
         instruction.push("report.generation 填 "+quote({prompt:promptVersion,model:"填写本次模型名，未知填未知"})+"。");
       }
       if (polishing) {
@@ -1339,8 +1371,7 @@ const reader = (() => {
         const cli = "python " + quotePath(info.cli) + " --repo " + quotePath(targetRepo) +
           " --head " + snap.head;
         const requirePriorities = !questions && ["create","inherit","files","upgrade","rate"].includes(kind);
-        const cardFlag = !questions && ["create","inherit","upgrade"].includes(kind) && snap.compareMode!=="range"
-          ? " --require-card" : "";
+        const summaryFlags = fullReport ? (snap.compareMode==="range" ? "" : " --require-card")+" --require-sections" : "";
         if (requirePriorities) instruction.push(prompts.create.priorities);
         if (creating || inheriting) instruction.push(prompts.create.allocate+"\n"+cli+" --new AGENT"+
           reportLabelOption(newLabel.value,info.cli.includes("\\")));
@@ -1350,11 +1381,11 @@ const reader = (() => {
             " --from-head "+origin.head+" --from-name "+origin.name+" --version "+origin.version+" --name NAME";
           instruction.push("旧版 base "+(oldBase || "null")+"，两版之间有 "+origin.files+" 个文件变化，"+origin.affected+" 处引用需要重查。"+
             "执行一次以下命令，返回旧报告、草稿、待重查引用和关联结论。\n"+run+" --prepare",
-            "只编辑返回的 draft。把 DRAFT_PATH 换成它的路径，保留引号。校验并发布到新提交。\n"+run+" --publish 'DRAFT_PATH'"+cardFlag,
+            "只编辑返回的 draft。把 DRAFT_PATH 换成它的路径，保留引号。校验并发布到新提交。\n"+run+" --publish 'DRAFT_PATH'"+summaryFlags,
             "源报告有更新或新文件已存在时停止，禁止覆盖。说明本版判断变化、未验证项和新报告位置。");
         } else if (creating) {
           instruction.push("只向返回的新路径写入完整报告，完成后执行校验，修正问题再回复报告位置和未验证项。\n"+
-            cli+" --name NAME --require-priorities"+cardFlag);
+            cli+" --name NAME --require-priorities"+summaryFlags);
         } else if (existing) {
           const edit = cli+" --name "+activeName;
           const mode = polishing ? " --polish "+scope.value : "";
@@ -1363,7 +1394,7 @@ const reader = (() => {
           if (batchId) instruction.push(prompts.upgrade.questions.receipt);
           instruction.push("仅编辑草稿。将 DRAFT_PATH 替换为命令返回的路径，保留引号。"+
             "工具会核对 Git、备份原件并更新当前报告。\n"+
-            edit+" --apply 'DRAFT_PATH'"+mode+(requirePriorities ? " --require-priorities" : "")+cardFlag+
+            edit+" --apply 'DRAFT_PATH'"+mode+(requirePriorities ? " --require-priorities" : "")+summaryFlags+
               (batchId ? " --resolved '"+batchId+":NUMBERS'" : ""),
             "校验错误只修草稿后重试。若版本已改变则停止并说明冲突，不要直接覆盖原件。"+
             (polishing ? "简述润色范围，给出旧版备份路径。" :

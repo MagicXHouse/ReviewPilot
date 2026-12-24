@@ -91,7 +91,7 @@ test("published polish and its original take precedence over legacy drafts",()=>
 });
 
 test("pre-existing browser drafts remain readable without rewriting source, evidence or ratings",()=>{
-  const report = JSON.parse(fs.readFileSync(path.join(__dirname,"../skills/reviewpilot/references/minimal.json"))).report;
+  const report = JSON.parse(fs.readFileSync(path.join(__dirname,"legacy-summary.json"))).report;
   report.brief.example = report.brief.examples[0];
   delete report.brief.examples;
   const data = {report,version:"v"};
@@ -120,7 +120,7 @@ test("pre-existing browser drafts remain readable without rewriting source, evid
 });
 
 test("multiple examples retain their order and legacy edits cannot affect a second example",()=>{
-  const report = JSON.parse(fs.readFileSync(path.join(__dirname,"../skills/reviewpilot/references/minimal.json"))).report;
+  const report = JSON.parse(fs.readFileSync(path.join(__dirname,"legacy-summary.json"))).report;
   const examples = context.briefExamples(report.brief);
   assert.equal(examples.length,2);
   assert.equal(context.briefExamples({example:examples[0]})[0],examples[0]);
@@ -137,8 +137,8 @@ test("multiple examples retain their order and legacy edits cannot affect a seco
 test("new reports use a standalone summary and per-file notes, not hidden chapters",()=>{
   const prompts = JSON.parse(fs.readFileSync(path.join(__dirname,"../web/tasks.json"),"utf8"));
   assert.ok(!prompts.audit);
-  for (const field of ["report.lead[0]","report.overview","interfaces","impact","report.brief","examples",
-    "focus","links","related","searches"]) {
+  for (const field of ["report.lead[0]","report.sections","report.secondaryTags","claims",
+    "highlight","links","related","searches"]) {
     assert.ok(prompts.create.brief.includes(field));
   }
   assert.match(prompts.create.detail,/description/);
@@ -231,13 +231,38 @@ test("a reading goal is optional quoted context and does not extend the commit l
   assert.ok(!plain.includes(p.tagging.purpose));
 });
 
+test("full report tasks use the target's manual label first, or classify from evidence in one task",()=>{
+  const p = JSON.parse(fs.readFileSync(path.join(__dirname,"../web/tasks.json"),"utf8"));
+  const tags = ["功能","重构","性能","修复","防护","测试","诊断","工程"];
+  const hint = (card,scope={})=>context.reportTagHint(p.tagHints,scope,card,tags);
+  const card = {manual:{tag:"防护"},auto:{tag:"测试"}};
+  assert.match(hint(card),/人工.*防护/);
+  assert.doesNotMatch(hint(card),/测试/);
+  assert.match(hint({auto:card.auto,manual:{priority:"low"}}),/自动.*测试.*核实/);
+  assert.match(hint({auto:{summary:"只有摘要"}}),/自行|先分析/);
+  assert.equal(hint(null),p.tagHints.unknown);
+  assert.equal(hint({manual:{tag:"../other"}}),p.tagHints.unknown);
+  assert.equal(hint(card,{compareMode:"range"}),p.tagHints.range);
+  for (const kind of ["create","inherit","upgrade"]) {
+    const rules = context.writingInstructions(p,kind,null,hint(card));
+    assert.ok(rules.includes(hint(card)) && rules.indexOf(p.create.routing)<rules.indexOf(p.create.brief));
+    assert.match(rules.join("\n"),/references\/angles\/.*\.md/);
+  }
+  for (const kind of ["files","rate","polish"]) {
+    const rules = context.writingInstructions(p,kind,null,hint(card));
+    assert.ok(!rules.includes(p.create.routing) && !rules.includes(hint(card)));
+  }
+  assert.ok(!context.writingInstructions(p,"upgrade",[{}],hint(card)).includes(hint(card)));
+  assert.ok(!context.taggingTask(p,{path:"repo",cardConfig:{cli:"tool"}},["abc"]).includes(p.create.routing));
+});
+
 test("generation, inheritance and updates share the same explanation rules",()=>{
   const prompts = JSON.parse(fs.readFileSync(path.join(__dirname,"../web/tasks.json"),"utf8"));
   const {reader,brief,detail} = prompts.create;
   for (const kind of ["create","inherit","upgrade"]) {
     const rules = context.writingInstructions(prompts,kind,null);
     assert.equal(rules.pop(),prompts.create.card);
-    assert.deepEqual([...rules],[prompts[kind].action,prompts.clarity,reader,brief,detail]);
+    assert.deepEqual([...rules],[prompts[kind].action,prompts.clarity,prompts.create.routing,reader,brief,detail]);
     assert.doesNotMatch(rules.join("\n"),/分钟|\d+ 字|一句话|每个文件一段|字段上限/);
   }
   assert.match(prompts.clarity,/统计对象.*单位.*条件/);

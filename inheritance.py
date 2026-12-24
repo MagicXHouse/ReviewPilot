@@ -115,14 +115,15 @@ def prepare(target, info, old):
     return Path(fp.name)
 
 
-def publish(target, draft, root, info, old, *, require_card=False):
+def publish(target, draft, root, info, old, *, require_card=False, require_sections=False):
     draft = Path(draft).absolute()
     require(draft.parent == target.parent and draft.resolve() == draft and draft.is_file()
             and re.fullmatch(rf"\.{re.escape(target.stem)}\.[\w-]+\.inherit", draft.name),
             "请选择本次继承生成的草稿。")
     raw = report.read_bytes(draft)
     data = report.verify_report(root, info["snapshot"]["head"], raw, require_priorities=True,
-                                require_card=require_card or "commitCard" in old["report"])
+                                require_card=require_card or "commitCard" in old["report"],
+                                require_sections=require_sections or "sections" in old["report"])
     require(data["snapshot"] == info["snapshot"], "草稿的目标提交或父提交不正确。")
     origin = info["origin"]
     rev = data["report"].get("revision", {})
@@ -168,6 +169,7 @@ def main():
     mode.add_argument("--prepare", action="store_true")
     mode.add_argument("--publish", type=Path)
     parser.add_argument("--require-card", action="store_true")
+    parser.add_argument("--require-sections", action="store_true")
     args = parser.parse_args()
     try:
         root = repository(args.repo)
@@ -183,7 +185,8 @@ def main():
                                   target=str(target), oldBase=info["oldBase"], snapshot=info["snapshot"],
                                   affected=info["affected"], claims=info["claims"]), ensure_ascii=False))
         else:
-            publish(target, args.publish, root, info, old, require_card=args.require_card)
+            publish(target, args.publish, root, info, old, require_card=args.require_card,
+                    require_sections=args.require_sections)
             print(f"已校验并发布 {target}，保留旧报告。")
     except (ReviewError, OSError) as exc:
         parser.error(str(exc))

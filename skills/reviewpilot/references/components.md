@@ -20,7 +20,7 @@
 | priority | 整个提交的阅读建议，high 重点阅读、medium 一般阅读、low 快速浏览 |
 | reason | 单行说明实际影响及要核实的边界，或可快速浏览的理由 |
 
-文件的评级仍单独写在 `fileReviews`。阅读器的人工标注独立保存，不能写进报告。
+文件的评级仍单独写在 `fileReviews`。人工标注独立保存。任务给出人工主标签时优先按此标签组织，不能复制人工记录或修改其存储。
 
 ## 摘要字段
 
@@ -28,20 +28,17 @@
 | --- | --- |
 | type、title | type 固定 report，title 概括主要变化 |
 | style | 摘要表达风格，取通俗直白、专业简洁、严谨学术之一。旧报告可省略。仅润色文件说明时保持不变 |
-| lead | 结论 ID 数组。第一项引用有依据的修改目的，支持分段 |
-| overview.background | 业务背景的结论 ID |
-| overview.knowledge | 必要概念的结论 ID 数组 |
-| overview.interfaces | 公共接口或兼容性变化的结论 ID |
-| overview.impact | 影响范围的结论 ID |
+| lead | 仅含一个有依据的开头结论 ID 的数组 |
+| sections | 按阅读顺序自由分章。每项含 title 和非空的 claims 结论 ID 数组。只需开头即可讲清时填 [] |
+| secondaryTags | 可选，仅单提交。从八类标签中选实际补充讲解的角度，不重复、不含主标签。例如主标签为重构，同时需要评估开销和基准时填 ["性能","测试"] |
 | generation | 页面指定时按任务填 prompt 版本与 model，未知模型写“未知”。不记录私人偏好 |
-| brief.plan | 方案数组。每项填 label（小标题）和 claim（结论 ID） |
-| brief.examples | 场景数组。每项含 input（人物、操作和条件）和 claim（对照结果的结论 ID）。可选 label 区分场景，source 在「依据」中列出外部出处 |
-| brief.focus | 值得关注的事情。每项含 title 与 claim，建议可填 suggestion。需要人决定时再填 decision 和含代价的 suggestion |
 | gaps | 数组。每项填 target、reason、next。target 为 root 或结论 ID，概括缺失证据与补证步骤 |
 | pages | 新报告固定填空数组 |
 | fileReviews | 与本次 Git 变更文件一一对应，详见下文 |
 
-正文可在 JSON 字符串中用 `\n\n` 分段。plan、examples、focus 没有适用内容填 `[]`。brief 中每项的结论必须有依据。旧版 decisions 和 overview.verification 仍可读，decisions 与 focus 不可同时出现。旧版单个 brief.example 不能与 examples 同时出现。仅润色时保留结构、场景和出处。可选 glossary 为词条数组，每个词条包含 term、definition，可加 example 和 aliases。
+例如防护类摘要可以写 `"sections":[{"title":"哪种删除请求会被拦下？","claims":["stale","check"]},{"title":"正常删除还会生效吗？","claims":["valid"],"highlight":true}]`。这些标题只作示例，可以合并或省略。每个 ID 对应有依据的结论，场景和对照直接写入结论正文，可用 `\n\n` 分段。需要核实的章节可加布尔值 highlight。可选 suggestion 给建议，需要人取舍时才写 decision，并同时写含代价的 suggestion。写了 decision 会自动突出该章。
+
+旧报告可继续使用 overview、brief、background，不与 sections 混用。润色时保留字段、标签、顺序、结论引用、图表和出处，可改章节标题、结论正文和已有建议、决定的措辞。可选 glossary 为词条数组，每个词条包含 term、definition，可加 example 和 aliases。
 
 ## 判断与关联代码
 
@@ -67,6 +64,6 @@
 
 ## 继承与旧报告
 
-继承草稿保留工具产生的 revision 来源、版本和计数。updates 每项包含 page 和 claim。新摘要的 page 填 summary，claim 引用新证据。若旧行号内容改变而位置仍正确，用 revision.confirmed 写 ref 和 reason 说明重新核实的依据。不要自动确认。
+继承草稿保留工具产生的 revision 来源、版本和计数。updates 每项包含 page 和 claim。新摘要的 page 填 summary，claim 必须是正文已展示且引用 head 证据的结论。若旧行号内容改变而位置仍正确，用 revision.confirmed 写 ref 和 reason 说明重新核实的依据。不要自动确认。
 
-旧报告可以保留原有 pages、readingPath、background、章节块和评级。页面按旧有概述和方案显示，精读统一呈现实际 Git 差异。升级时保留旧 ID 和引用，新增 overview、brief 并补齐每个文件的 description。
+旧报告可以保留原有 pages、readingPath、background、章节块和评级。页面按旧有概述和方案显示，精读统一呈现实际 Git 差异。升级时保留旧 ID 和引用，有效内容迁入 sections 后移除 overview、brief 和 background，补齐每个文件的 description。

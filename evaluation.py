@@ -59,8 +59,7 @@ def text(value, label, limit=20000):
 
 def template():
     rules = read(report.HOME / "web" / "tasks.json")
-    files = [report.SKILL, report.SKILL.parent / "references" / "minimal.json",
-             report.SKILL.parent / "references" / "components.md", report.HOME / "protocol.py"]
+    files = [*(report.SKILL.parent / name for name in prompt_history.DOCS), report.HOME / "protocol.py"]
     return rules, digest([rules, *[hashlib.sha256(p.read_bytes()).hexdigest() for p in files]])
 
 
@@ -109,7 +108,7 @@ def generate_task(root, path, run, side):
         require(base == run["base"], "基础模板有更新，请重新发起评测。")
         create = rules["create"]
         guide = report.SKILL
-        instructions = [create["action"], rules["clarity"], run[side], create["brief"], create["detail"],
+        instructions = [create["action"], rules["clarity"], create["routing"], run[side], create["brief"], create["detail"],
                         create["card"], run["preferences"], create["priorities"]]
     targets = [dict(snapshot=scope, output=str(path / side / f"{i}.json"))
                for i, scope in enumerate(run["scopes"])]
@@ -162,7 +161,7 @@ def verify_side(root, path, run, side):
     historical = run.get("history", {}).get(side)
     if historical:
         check_guide(path, run, side)
-    layout = historical["layout"] if historical else "focus"
+    layout = historical["layout"] if historical else run.get("layout", "focus")
     reports = []
     for index, scope in enumerate(run["scopes"]):
         file = checked(path / side / f"{index}.json")
@@ -176,11 +175,15 @@ def verify_side(root, path, run, side):
         body = data["report"]
         displayed = set(summary_claims(body))
         if layout == "chapters":
-            require(body.get("pages") and "overview" not in body, f"{side} 组请按当时的分章导读模板生成。")
+            require(body.get("pages") and "overview" not in body and "sections" not in body,
+                    f"{side} 组请按当时的分章导读模板生成。")
             displayed.update(chapter_claims(body))
         else:
-            key = "focus" if layout == "focus" else "decisions"
-            require(key in body.get("brief", {}) and "overview" in body, f"{side} 组请按该版本填写 brief.{key}。")
+            if layout == "sections":
+                require("sections" in body, f"{side} 组请按该版本填写 report.sections。")
+            else:
+                key = "focus" if layout == "focus" else "decisions"
+                require(key in body.get("brief", {}) and "overview" in body, f"{side} 组请按该版本填写 brief.{key}。")
             for name in ("pages", "readingPath", "background"):
                 body.pop(name, None)
         for entry in body.get("appendices", []):
@@ -301,7 +304,7 @@ def start(root, state, current, data):
                                         priorities=bool(variant["tasks"]["create"].get("priorities")),
                                         card=bool(variant["tasks"]["create"].get("card")))
     else:
-        run.update(A=current["reader"], B=candidate)
+        run.update(A=current["reader"], B=candidate, layout="sections")
         state["draft"] = candidate
     save(path / "run.json", run)
     state["runs"].insert(0, dict(**meta, fingerprint=digest(run)))

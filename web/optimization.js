@@ -155,7 +155,7 @@ const optimization = (() => {
         })));
     });
   }
-  const layouts = {chapters:"分章导读",summary:"摘要与文件说明",focus:"按关键判断组织摘要"};
+  const layouts = {chapters:"分章导读",summary:"摘要与文件说明",focus:"按关键判断组织摘要",sections:"按标签灵活分章"};
   function diffBlock(change) {
     let added=0, removed=0;
     const parts = change.edits.map(({old,new:next})=>{

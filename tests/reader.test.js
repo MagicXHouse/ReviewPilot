@@ -439,6 +439,40 @@ test("a rewrite archives its exact batch once, with the original question and qu
   assert.equal(items[0].archivedAt,undefined);
 });
 
+test("history starts and resets at the current commit while allowing repository-wide browsing",()=>{
+  const data = memoryStorage(), nodes = new Map();
+  const el = ()=>({append(){},replaceChildren(){}});
+  const $ = id=>{
+    if (!nodes.has(id)) nodes.set(id,el());
+    return nodes.get(id);
+  };
+  const page = {$,el,document:events,window:events,localStorage:context.localStorage};
+  const history = vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../web/questions.js"),"utf8")+
+    "\nquestionHistory",page);
+  const first = "a".repeat(40), second = "b".repeat(40);
+  for (const sha of [first,second]) {
+    data.set("rp:questions:repo/"+sha+"/r",JSON.stringify([{number:1,question:"为什么？",quote:"原文"}]));
+  }
+  const open = sha=>history.open("repo/"+sha,sha,[]);
+  const scope = $("historyScope"), reset = $("historyReset");
+  open(first);
+  assert.equal(scope.value,"commit");
+  assert.match($("historyCount").textContent,/^1 条问题 · 1 个提交/);
+  assert.equal(reset.hidden,true);
+  scope.value = "repo";
+  scope.onchange();
+  open(first);
+  assert.match($("historyCount").textContent,/^2 条问题 · 2 个提交/);
+  assert.equal(reset.hidden,false);
+  reset.onclick();
+  assert.equal(scope.value,"commit");
+  assert.equal(reset.hidden,true);
+  scope.value = "repo";
+  open(second);
+  assert.equal(scope.value,"commit");
+  assert.match($("historyCount").textContent,/^1 条问题 · 1 个提交/);
+});
+
 test("history groups old and new report lists by repository and filters by commit, status, source and quote",()=>{
   const data = memoryStorage();
   const prefix = "rp:questions:D:\\reports\\project\\";

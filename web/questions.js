@@ -630,7 +630,8 @@ const questionHistory = (() => {
     const count = new Set(filtered.map(r=>r.sha)).size;
     $("historyCount").textContent = filtered.length+" 条问题 · "+count+" 个提交"+
       (skipped ? " · "+skipped+" 份记录无法读取" : "");
-    $("historyReset").hidden = !(query.value || source.value || status.value || scope.value==="commit");
+    const hasFilters = query.value || source.value || status.value;
+    $("historyReset").hidden = !hasFilters && scope.value==="commit";
     $("analyzeHistory").disabled = !filtered.length;
     list.replaceChildren();
     list.scrollTop = 0;
@@ -639,8 +640,12 @@ const questionHistory = (() => {
       empty.append(el("h2","还没有历史问题"),el("p","在 AI 摘要或精读里点「整体提问」，或选中原文后点「添加疑问」。保存后就能在这里找到，改写成功后也会保留。"),
         el("p","问题多了，可以按来源筛选，点「分析提示词」整理给 Agent。"));
       list.append(empty);
-    } else if (!filtered.length) list.append(el("p","没有匹配的问题，试试其他关键词或重置筛选。","questions-empty"));
-    else more(0);
+    } else if (!filtered.length) {
+      const hint = !hasFilters && scope.value==="commit"
+        ? "当前提交还没有问题。切换到「本仓库」可查看其他提交的问题。"
+        : "没有匹配的问题，试试其他关键词或重置筛选。";
+      list.append(el("p",hint,"questions-empty"));
+    } else more(0);
   }
   function refresh() {
     if (!prefix || $("questionHistory").hidden) return;
@@ -656,14 +661,12 @@ const questionHistory = (() => {
   }
   function resetFilters() {
     query.value = source.value = status.value = "";
-    scope.value = "repo";
+    scope.value = "commit";
   }
   function open(directory,sha,options) {
     const repoPrefix = "rp:questions:"+directory.slice(0,-sha.length);
-    if (repoPrefix!==prefix) {
-      labels.clear();
-      resetFilters();
-    }
+    if (repoPrefix!==prefix) labels.clear();
+    if (repoPrefix!==prefix || sha!==head) resetFilters();
     for (const option of options) labels.set("rp:questions:"+directory+"/"+option.value,option.text);
     prefix = repoPrefix;
     head = sha;

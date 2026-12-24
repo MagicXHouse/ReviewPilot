@@ -110,7 +110,7 @@ def generate_task(root, path, run, side):
         create = rules["create"]
         guide = report.SKILL
         instructions = [create["action"], rules["clarity"], run[side], create["brief"], create["detail"],
-                        run["preferences"], create["priorities"]]
+                        create["card"], run["preferences"], create["priorities"]]
     targets = [dict(snapshot=scope, output=str(path / side / f"{i}.json"))
                for i, scope in enumerate(run["scopes"])]
     (checked(path / side)).mkdir(exist_ok=True)
@@ -168,7 +168,8 @@ def verify_side(root, path, run, side):
         file = checked(path / side / f"{index}.json")
         require(file.is_file(), f"等待报告 {side} · {scope['head'][:10]}，请先完成生成任务。")
         data = report.verify_report(root, scope["head"], report.read_bytes(file),
-                                    require_priorities=historical["priorities"] if historical else True)
+                                    require_priorities=historical["priorities"] if historical else True,
+                                    require_card=historical.get("card", False) if historical else True)
         snap = data["snapshot"]
         require(snap["base"] == scope["base"] and snap.get("compareMode", "commit") == scope["compareMode"],
                 "评测报告的比较范围不一致。")
@@ -297,7 +298,8 @@ def start(root, state, current, data):
                 docs[name] = hashlib.sha256(raw).hexdigest()
             meta["labels"][side] = variant["meta"]["label"]
             run["history"][side] = dict(**variant["meta"], layout=variant["layout"], docs=docs,
-                                        priorities=bool(variant["tasks"]["create"].get("priorities")))
+                                        priorities=bool(variant["tasks"]["create"].get("priorities")),
+                                        card=bool(variant["tasks"]["create"].get("card")))
     else:
         run.update(A=current["reader"], B=candidate)
         state["draft"] = candidate

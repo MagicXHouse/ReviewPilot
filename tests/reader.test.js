@@ -149,11 +149,34 @@ test("new reports use a standalone summary and per-file notes, not hidden chapte
   assert.match(prompts.answer.questions.format,/ranges.base/);
 });
 
+test("commit cards keep a single tag separate from reading priority and respect manual overrides",()=>{
+  const auto = {tag:"测试",priority:"low",summary:"增加对照用例。",reason:"已有覆盖"};
+  const one = {sha:"aaaa",title:"unit test",card:{auto,manual:{priority:"high"}}};
+  const two = {sha:"bbbb",title:"修复崩溃",card:{auto,manual:{tag:"修复",reason:"检查空指针"}}};
+  const old = {sha:"cccc",title:"older"};
+  const filter = (query,tag="",priority="")=>Array.from(context.filterCommits([one,two,old],one,query,tag,priority),c=>c.sha);
+  assert.equal(context.commitDetails(one.card).reason,undefined);
+  assert.equal(context.commitDetails(two.card).reason,"检查空指针");
+  assert.deepEqual(filter("对照","测试","high"),["aaaa"]);
+  assert.deepEqual(filter("","修复","high"),[]);
+  assert.deepEqual(filter("空指针","修复"),["bbbb"]);
+  assert.deepEqual(filter("","none"),["cccc"]);
+  assert.deepEqual(filter("unit test"),["aaaa"]);
+  const p = JSON.parse(fs.readFileSync(path.join(__dirname,"../web/tasks.json"),"utf8"));
+  const task = context.taggingTask(p,{path:"D:\\my repo",cardConfig:{cli:"D:\\commit_cards.py"}},[one.sha]);
+  assert.ok(task.includes(one.sha) && !task.includes(two.sha));
+  assert.match(task,/--repo 'D:\\my repo' --head HEAD_SHA/);
+  assert.match(task,/commitCard/);
+  assert.match(task,/验收口径/);
+  assert.doesNotMatch(task,/--new AGENT/);
+});
+
 test("generation, inheritance and updates share the same explanation rules",()=>{
   const prompts = JSON.parse(fs.readFileSync(path.join(__dirname,"../web/tasks.json"),"utf8"));
   const {reader,brief,detail} = prompts.create;
   for (const kind of ["create","inherit","upgrade"]) {
     const rules = context.writingInstructions(prompts,kind,null);
+    assert.equal(rules.pop(),prompts.create.card);
     assert.deepEqual([...rules],[prompts[kind].action,prompts.clarity,reader,brief,detail]);
     assert.doesNotMatch(rules.join("\n"),/分钟|\d+ 字|一句话|每个文件一段|字段上限/);
   }

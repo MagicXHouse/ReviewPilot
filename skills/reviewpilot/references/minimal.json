@@ -29,6 +29,12 @@
     "type": "report",
     "style": "通俗直白",
     "title": "满额优惠包含门槛金额",
+    "commitCard": {
+      "summary": "订单刚好满 100 元时，顾客现在也能享受满额优惠。",
+      "tag": "功能",
+      "priority": "high",
+      "reason": "门槛上的订单实付金额会变化，需确认活动规则是否包含刚好 100 元。"
+    },
     "fileReviews": [
       {
         "path": "src/discount.ts",

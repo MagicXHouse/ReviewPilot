@@ -50,6 +50,9 @@ aside { background:#f7f9fd; border-right:1px solid var(--line) }
 .history { flex:1; padding-top:14px }
 .history h2 { margin:0 18px 0 20px }
 #find { margin:10px 20px 12px; width:auto; flex:none }
+#batchCards { margin-left:auto; margin-right:9px }
+.commit-filters { display:flex; gap:8px; margin:0 20px 10px }
+.commit-filters select { min-width:0; flex:1; background:white; color:#3c4b68; border:1px solid var(--line); border-radius:7px; height:32px; padding:0 6px; font-size:13px }
 .scroll-list { overflow:auto; padding:0 11px 16px; scrollbar-width:thin }
 .commit { width:100%; display:block; text-align:left; white-space:normal; border:1px solid transparent; padding:12px 12px 11px; margin:2px 0; border-radius:9px }
 .commit:hover { background:#eef2fa; color:var(--ink) }
@@ -60,6 +63,29 @@ aside { background:#f7f9fd; border-right:1px solid var(--line) }
 .current code { color:var(--blue) }
 .commit span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
 .commit time { margin-left:auto; flex:none }
+.commit .commit-badges,#commitBadges { display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin:0 }
+.commit .commit-badges { margin-bottom:5px }
+.card-tag,.card-priority,.card-origin { font-size:12px; font-weight:550; padding:1px 7px; border-radius:5px; color:#455791; background:#e8edff; white-space:nowrap }
+.card-priority.high { color:#9f3d16; background:#ffeadc }
+.card-priority.medium { color:#2158a1; background:#e0eeff }
+.card-priority.low { color:#13674f; background:#def4ea }
+.card-origin { font-weight:400; color:#546381; background:#eef1f6 }
+#commitCard { order:2; width:100%; padding:9px 12px; margin:4px 0; background:#f6f9ff; border:1px solid #dce6fa; border-radius:9px; font-size:14px; overflow-wrap:anywhere }
+.card-top { display:flex; align-items:center; gap:6px 12px; flex-wrap:wrap }
+#commitSummary { flex:1 1 200px; font-weight:550; min-width:0 }
+#commitReason { color:#586b88; font-size:13px; margin-top:4px }
+#commitCard.unrated { background:none; border:none; padding:0; color:var(--muted); font-size:13px }
+#commitCard.unrated strong { font-weight:400 }
+#cardSource { overflow-wrap:anywhere }
+#cardEditor { width:min(550px,94vw) }
+#cardTask { width:min(720px,94vw) }
+#cardEditor textarea,#cardTask textarea { resize:vertical; width:100%; font:inherit; color:inherit; padding:10px; border:1px solid #c9d5e8; border-radius:8px }
+#cardEditor textarea:focus,#cardTask textarea:focus { outline:none; border-color:#7190f7; box-shadow:0 0 0 3px #355bec10 }
+#cardPrompt { font-size:13px; max-height:46dvh }
+.card-options { display:flex; gap:12px }
+.card-options label { display:block; min-width:0; flex:1 }
+.card-options select { margin-top:6px; font:inherit; font-weight:400; padding:0 6px }
+#resetCard { margin-right:auto }
 #more { width:100%; margin:16px auto }
 .hint,.empty p { color:var(--muted); text-align:center }
 .hint,.error { font-size:13px; margin-top:14px }
@@ -138,6 +164,11 @@ dialog input,dialog select { font-family:var(--mono) }
   .history { padding-top:9px }
   .scroll-list { max-height:178px; padding-bottom:0 }
   #find { margin:6px 16px; width:auto }
+  .commit-filters { margin:0 16px 6px }
+  #commitCard { padding:8px }
+  #commitSummary { flex-basis:100%; order:1 }
+  #editCard { margin-left:auto }
+  #cardEditor,#cardTask { padding:16px }
   .commit { padding:8px 10px }
   #review { min-height:740px; height:98dvh }
   .crumbs,.metadata { gap:6px }

@@ -15,6 +15,7 @@ GUIDE = "skills/reviewpilot/"
 DOCS = ("SKILL.md", "references/components.md", "references/minimal.json")
 FILES = (TASKS, *(GUIDE + name for name in DOCS))
 TITLES = {
+    "create.card": "提交说明与阅读优先级", "tagging": "独立标注提交",
     "create.reader": "讲解方式", "create.brief": "方案与场景", "create.action": "生成任务",
     "create.detail": "精读说明", "create.priorities": "阅读优先级", "clarity": "表述要求",
     "create.materialPolicy": "辅助资料", "create.withMaterials": "使用资料",
@@ -94,7 +95,7 @@ def load(meta, state, current):
         else:
             layout = "chapters"
         parts = [create["action"], tasks.get("clarity"), create.get("reader"), files.get("inline"),
-                 create.get("brief"), create.get("detail"), create.get("priorities")]
+                 create.get("brief"), create.get("detail"), create.get("card"), create.get("priorities")]
         require(all(isinstance(s, str) for s in parts if s), "历史写作提示词格式不兼容。")
         return dict(meta=meta, tasks=tasks, docs=docs, layout=layout, inline=files.get("inline", ""),
                     writing="\n\n".join(filter(None, parts)))

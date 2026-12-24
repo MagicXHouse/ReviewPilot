@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 import app
+import commit_cards
 import evaluation
 import prompt_history
 import inheritance
@@ -320,6 +321,66 @@ class ReaderTests(unittest.TestCase):
 
     def read(self):
         return app.handle("/api/guide", dict(path=str(self.repo), sha=self.sha, name="main"), "")
+
+    def test_commit_card_compatibility_and_validation(self):
+        raw = json.dumps(self.doc).encode()
+        report.verify_report(self.repo, self.sha, raw)
+        with self.assertRaisesRegex(ReviewError, "commitCard"):
+            report.verify_report(self.repo, self.sha, raw, require_card=True)
+        card = dict(tag="测试", priority="high", summary="重新定义通过条件。", reason="会漏报回归。")
+        for change in [dict(tag="其他"), dict(priority="P0"), dict(summary=" "), dict(reason="跨\n行"), dict(extra=True)]:
+            self.doc["report"]["commitCard"] = dict(card, **change)
+            with self.assertRaises(ReviewError):
+                protocol.validate(self.doc)
+        self.doc["report"]["commitCard"] = card
+        self.write(self.doc)
+        draft = report.make_draft(self.output, self.read()["version"])
+        draft.write_bytes(raw)
+        with self.assertRaisesRegex(ReviewError,"commitCard"):
+            report.apply_draft(self.repo,self.sha,"main",draft)
+
+    def test_commit_cards_follow_reports_and_keep_manual_edits_separate(self):
+        params = dict(path=str(self.repo), sha=self.sha)
+        def edit(previous, **manual):
+            return app.handle("/api/commit-card", dict(params, previous=previous, manual=manual), "")
+        def card():
+            return app.handle("/api/guides", dict(params,includeCard=True), "")["card"]
+        self.assertEqual(card(), {})
+        self.write(self.doc)
+        legacy = card()
+        self.assertEqual(legacy["auto"], {"summary":self.doc["report"]["title"]})
+        original = self.output.read_bytes()
+        changed = edit(legacy, priority="high")
+        self.assertEqual(changed["manual"], {"priority":"high"})
+        self.assertEqual(original,self.output.read_bytes())
+        with self.assertRaisesRegex(ReviewError,"已变化"):
+            edit(legacy, tag="诊断")
+        quick = dict(tag="诊断",priority="low",summary="记录计时开销。",reason="仅在调试时生效。")
+        commit_cards.annotate(self.repo,self.sha,quick)
+        self.assertEqual(card()["auto"],quick)
+        self.assertEqual(card()["manual"],changed["manual"])
+        # A multi-commit report should never supply the final commit's tag.
+        self.doc["snapshot"]["compareMode"] = "range"
+        self.doc["report"]["commitCard"] = {**quick,"tag":"重构"}
+        self.write(self.doc)
+        self.assertEqual(card()["auto"],quick)
+        self.doc["snapshot"]["compareMode"] = "commit"
+        self.write(self.doc)
+        active = card()
+        self.assertEqual(active["auto"]["tag"],"重构")
+        self.assertEqual(active["manual"],changed["manual"])
+        history = app.handle("/api/history",params,"")
+        self.assertEqual(history["commits"][0]["card"],active)
+        self.assertEqual(history["commits"][1]["card"],{})
+        self.assertEqual(app.handle("/api/commit-cards",dict(params,heads=[self.sha]),"")[self.sha],active)
+        self.assertEqual(len(history["cardConfig"]["tags"]),8)
+        for invalid in [dict(summary="\n"),dict(tag="unknown"),dict(priority="random"),dict(other=True)]:
+            with self.assertRaises(ReviewError):
+                edit(active,**invalid)
+        self.assertFalse(edit(active)["manual"])
+        self.output.unlink()
+        self.assertEqual(card()["auto"],quick)
+        self.assertFalse(report.listing(self.repo,self.sha)["entries"])
 
     def test_git_prompt_pair_keeps_each_guide_and_reads_old_chapters(self):
         # A separate tool checkout proves that revisions are not resolved in the project under review.

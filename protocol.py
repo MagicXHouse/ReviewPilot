@@ -99,7 +99,12 @@ BRIEF = obj(
 BRIEF["oneOf"] = [{"required": ["examples"]}, {"required": ["example"]}]
 BRIEF["allOf"] = [{"oneOf": [{"required": ["decisions"]}, {"required": ["focus"]}]}]
 REPORT_STYLES = ("通俗直白", "专业简洁", "严谨学术")
+COMMIT_TAGS = ("功能", "重构", "性能", "修复", "防护", "测试", "诊断", "工程")
+COMMIT_PRIORITIES = {"high": "重点阅读", "medium": "一般阅读", "low": "快速浏览"}
+CARD_LINE = dict(text(320), pattern=r"^[^\r\n]+$")
+COMMIT_CARD = obj(summary=CARD_LINE, tag=one(*COMMIT_TAGS), priority=one(*COMMIT_PRIORITIES), reason=CARD_LINE)
 REPORT = obj(type=one("report"), title=text(160), lead=many(ID, 1, 10),
+             **{"commitCard?": COMMIT_CARD},
              **{"generation?": obj(prompt=SHA, model=text(128))},
              claims=many(CLAIM, 1, 640), pages=many(PAGE, 0, 80),
              **{"style?": one(*REPORT_STYLES), "background?": BACKGROUND, "glossary?": many(TERM, 1, 80), "revision?": REVISION},

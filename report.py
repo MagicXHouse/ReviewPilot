@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 import time
 
-from protocol import (REPORT_STYLES, SCHEMA, brief_examples, require, require_file_priorities,
+from protocol import (SCHEMA, brief_examples, require, require_file_priorities,
                       summary_claims, validate)
 from repository import (RAW_LIMIT, SECRET_PATH, ReviewError, changes, git, git_process,
                         repository, resolve)
@@ -124,13 +124,15 @@ def delete_file(target, stamp):
 
 
 @lru_cache(maxsize=256)
-def report_style(path, stamp):
+def report_metadata(path, stamp):
     # The reader polls this list. Parse each file version once, including invalid ones.
     try:
-        style = json.loads(read_bytes(path)).get("report", {}).get("style")
-        return style if style in REPORT_STYLES else None
-    except (ReviewError, ValueError, AttributeError, RecursionError):
-        return None
+        data = decode_report(read_bytes(path))
+        body, snap = data["report"], data["snapshot"]
+        single = snap["head"] == path.parent.name and snap.get("compareMode", "commit") == "commit"
+        return body.get("style"), body.get("commitCard") if single else None, body["title"] if single else None
+    except (ReviewError, ValueError, TypeError, RecursionError):
+        return None, None, None
 
 
 def listing(root, head):
@@ -140,7 +142,7 @@ def listing(root, head):
         for f in sorted(path.glob("*.json")):
             if NAME.fullmatch(f.stem) and not f.is_symlink() and f.is_file():
                 stamp = revision(f)
-                entries.append(dict(name=f.stem, stamp=stamp, style=report_style(f, stamp), label=read_label(f)))
+                entries.append(dict(name=f.stem, stamp=stamp, style=report_metadata(f, stamp)[0], label=read_label(f)))
     except OSError as exc:
         raise ReviewError("暂时无法读取报告目录。") from exc
     return dict(directory=str(path), entries=entries, skill=str(SKILL), cli=str(HOME / "report.py"))
@@ -330,7 +332,7 @@ def decode_report(raw):
     return data
 
 
-def verify_report(root, head, raw, *, require_priorities=False):
+def verify_report(root, head, raw, *, require_priorities=False, require_card=False):
     data = decode_report(raw)
     snap = data["snapshot"]
     require(snap["head"] == head == resolve(root, head), "报告 head 与当前提交不一致。")
@@ -339,6 +341,8 @@ def verify_report(root, head, raw, *, require_priorities=False):
     first_parent = parents[0] if parents else None
     if snap.get("compareMode", "commit") == "commit":
         require(base == first_parent, "报告 base 必须为第一父提交，初始提交填 null。")
+        require(not require_card or "commitCard" in data["report"],
+                "请填写 report.commitCard 的一句话说明、主标签、阅读优先级和理由。")
     else:
         require(base and base != head and resolve(root, base) == base, "请指定有效的比较起点。")
         git(root, "merge-base", "--is-ancestor", base, head)
@@ -419,7 +423,7 @@ def make_draft(target, expected, *, polish=None):
     return Path(draft.name)
 
 
-def apply_draft(root, head, name, draft, *, resolved=None, polish=None, require_priorities=False):
+def apply_draft(root, head, name, draft, *, resolved=None, polish=None, require_priorities=False, require_card=False):
     target = location(root, head, name)
     draft = Path(draft).absolute()
     purpose = re.escape(draft_purpose(polish))
@@ -428,11 +432,12 @@ def apply_draft(root, head, name, draft, *, resolved=None, polish=None, require_
             "请使用当前报告的 --draft 命令返回的草稿路径。")
     expected = match.group(1)
     raw = read_bytes(draft)
-    data = verify_report(root, head, raw, require_priorities=require_priorities)
+    data = verify_report(root, head, raw, require_priorities=require_priorities, require_card=require_card)
     original = read_bytes(target)
     require(hashlib.sha256(original).hexdigest() == expected, "报告已被修改，未覆盖。")
     old = verify_report(root, head, original)
     require(old["snapshot"] == data["snapshot"], "草稿不能改变原报告的比较范围。")
+    require("commitCard" not in old["report"] or "commitCard" in data["report"], "草稿不能移除已有的 commitCard。")
     # Even a partial update must never silently drop previously assigned priorities.
     require_file_priorities(data["report"].get("fileReviews", []),
                             (f["path"] for f in old["report"].get("fileReviews", []) if "priority" in f))
@@ -515,6 +520,7 @@ def main():
     result.add_argument("--resolved", metavar="BATCH:NUMBERS", help="仅清理本次成功改写的疑问")
     result.add_argument("--polish", choices=("summary", "files", "all"), help="仅润色摘要、文件说明或两者")
     parser.add_argument("--require-priorities", action="store_true", help="校验每个变更文件都有阅读优先级和理由")
+    parser.add_argument("--require-card", action="store_true", help="单提交报告必须有一句话说明、主标签、阅读优先级和理由")
     parser.add_argument("--schema", action="store_true", help="输出完整 JSON Schema")
     args = parser.parse_args()
     if args.schema:
@@ -526,8 +532,8 @@ def main():
         parser.error("新建报告请指定 --new AGENT，已有报告请指定 --name NAME")
     if args.label is not None and args.new is None:
         parser.error("--label 仅用于 --new，已有报告请在阅读器里重命名")
-    if args.require_priorities and (args.new or args.prepare or args.draft):
-        parser.error("--require-priorities 用于校验报告或发布修改草稿")
+    if (args.require_priorities or args.require_card) and (args.new or args.prepare or args.draft):
+        parser.error("--require-priorities 和 --require-card 用于校验报告或发布修改草稿")
     if args.polish and args.draft is None and args.apply is None:
         parser.error("--polish 只能配合 --draft 或 --apply 使用")
     if args.resolved is not None and args.apply is None:
@@ -546,14 +552,15 @@ def main():
             return
         if args.apply is not None:
             result = apply_draft(root, head, args.name, args.apply, resolved=args.resolved,
-                                 polish=args.polish, require_priorities=args.require_priorities)
+                                 polish=args.polish, require_priorities=args.require_priorities, require_card=args.require_card)
             print(f"已更新 {target}，旧版备份在 {result}")
             return
         if args.prepare:
             target.parent.mkdir(parents=True, exist_ok=True)
             print(target)
         else:
-            data = verify_report(root, head, read_bytes(target), require_priorities=args.require_priorities)
+            data = verify_report(root, head, read_bytes(target), require_priorities=args.require_priorities,
+                                 require_card=args.require_card)
             ratings = data["report"].get("fileReviews", [])
             ranked = sum("priority" in f for f in ratings)
             total = len(changes(root, head, data["snapshot"]["base"]))

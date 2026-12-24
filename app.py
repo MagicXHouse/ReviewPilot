@@ -8,12 +8,13 @@ import sys
 import webbrowser
 
 import answers
+import commit_cards
 import deepseek
 import evaluation
 import inheritance
 import preferences
 import report
-from repository import ReviewError, history, preview
+from repository import PAGE, ReviewError, history, preview, repository
 
 WEB = Path(__file__).resolve().parent / "web"
 ASSETS = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
@@ -96,8 +97,18 @@ def handle(route, data, initial):
         return inheritance.candidates(field("path"), field("sha"), field("previous"))
     if route == "/api/guide/compare":
         return inheritance.inspect_source(field("path"), field("sha"), field("previous"), field("name"))
+    if route == "/api/commit-card":
+        return commit_cards.edit(field("path"), field("sha"), data.get("manual"), data.get("previous"))
+    if route == "/api/commit-cards":
+        heads = data.get("heads")
+        if not isinstance(heads, list) or len(heads) > PAGE or not all(isinstance(h, str) for h in heads):
+            raise ReviewError("无效的提交列表。")
+        root = repository(field("path"))
+        return {h: commit_cards.get(root, h) for h in heads}
     if route == "/api/guides":
         listing = report.listing(field("path"), field("sha"))
+        if data.get("includeCard") is True:
+            listing["card"] = commit_cards.get(field("path"), field("sha"), listing)
         if "answerStamp" in data:
             listing.update(answers.pending(listing["directory"], field("answerStamp")))
         return listing
@@ -115,7 +126,11 @@ def handle(route, data, initial):
         offset = data.get("offset", 0)
         if type(offset) is not int or not 0 <= offset <= 1_000_000:
             raise ReviewError("提交页码无效。")
-        return history(field("path"), offset, field("tip"), field("branchRef"))
+        page = history(field("path"), offset, field("tip"), field("branchRef"))
+        page["cardConfig"] = commit_cards.config()
+        for entry in page["commits"]:
+            entry["card"] = commit_cards.get(page["path"], entry["sha"])
+        return page
     if route == "/api/preview":
         return preview(field("path"), field("sha"), data.get("expanded") is True, field("base"))
     raise ReviewError("接口不存在。")

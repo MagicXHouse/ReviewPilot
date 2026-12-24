@@ -27,13 +27,41 @@ function materialInstructions(items, prompts, kind) {
     prompts.create.materialPolicy, prompts[kind].withMaterials].filter(Boolean);
 }
 
+function quotePath(path) {
+  return path.includes("\\") ? "'" + path.replaceAll("'","''") + "'" : "'" + path.replaceAll("'","'\\''") + "'";
+}
+
+function commitDetails({auto={},manual={}}={}) {
+  const fields = {...auto,...manual};
+  // A human priority can disagree with the AI's reason for its own choice.
+  if (manual.priority && manual.priority!==auto.priority && !manual.reason) delete fields.reason;
+  return fields;
+}
+
+function filterCommits(commits,current,query,tag,priority) {
+  const term = query.trim().toLowerCase();
+  const items = current && !commits.some(c=>c.sha===current.sha) ? [current,...commits] : commits;
+  return items.filter(c=>{
+    const info = commitDetails(c.card);
+    return (!tag || tag===(info.tag || "none")) && (!priority || priority===(info.priority || "none")) &&
+      [c.sha,c.title,c.author,info.summary,info.reason].some(s=>s?.toLowerCase().includes(term));
+  });
+}
+
+function taggingTask(prompts,project,heads) {
+  return [prompts.tagging.action,"目标仓库 "+quotePath(project.path),
+    "完整提交 SHA 清单\n"+heads.join("\n"),prompts.create.card,prompts.tagging.save,
+    "python "+quotePath(project.cardConfig.cli)+" --repo "+quotePath(project.path)+
+    " --head HEAD_SHA --summary 'SUMMARY' --tag 'TAG' --priority 'PRIORITY' --reason 'REASON'"].join("\n\n");
+}
+
 function writingInstructions(prompts, kind, questions) {
   const rules = [questions ? prompts[kind].questions.action : prompts[kind].action];
   // Polishing and priority-only tasks must stay within their narrower scope.
   if (kind==="polish" || kind==="rate") return rules;
   rules.push(prompts.clarity);
   if (!questions && ["create","inherit","upgrade"].includes(kind)) {
-    rules.push(prompts.create.reader,prompts.create.brief,prompts.create.detail);
+    rules.push(prompts.create.reader,prompts.create.brief,prompts.create.detail,prompts.create.card);
   } else if (kind==="files") {
     rules.push(prompts.create.detail);
   }
@@ -405,8 +433,9 @@ const reader = (() => {
     const token = ++requestId;
     const params = {path:repo.path, sha:snapshot.sha};
     try {
-      const info = await api("guides", {...params,answerStamp:manifest?.answerStamp || ""});
+      const info = await api("guides", {...params,includeCard:true,answerStamp:manifest?.answerStamp || ""});
       if (token !== requestId) return;
+      if (info.card) updateCommitCard(params.sha,info.card);
       questionHistory.syncAnswers(info,snapshot.sha,manifest);
       if (typeof reportLabels!=="function") {
         throw new Error("阅读偏好组件未加载，请重启 ReviewPilot 服务并刷新页面。");
@@ -1251,6 +1280,8 @@ const reader = (() => {
         const cli = "python " + quotePath(info.cli) + " --repo " + quotePath(targetRepo) +
           " --head " + snap.head;
         const requirePriorities = !questions && ["create","inherit","files","upgrade","rate"].includes(kind);
+        const cardFlag = !questions && ["create","inherit","upgrade"].includes(kind) && snap.compareMode!=="range"
+          ? " --require-card" : "";
         if (requirePriorities) instruction.push(prompts.create.priorities);
         if (creating || inheriting) instruction.push(prompts.create.allocate+"\n"+cli+" --new AGENT"+
           reportLabelOption(newLabel.value,info.cli.includes("\\")));
@@ -1260,11 +1291,11 @@ const reader = (() => {
             " --from-head "+origin.head+" --from-name "+origin.name+" --version "+origin.version+" --name NAME";
           instruction.push("旧版 base "+(oldBase || "null")+"，两版之间有 "+origin.files+" 个文件变化，"+origin.affected+" 处引用需要重查。"+
             "执行一次以下命令，返回旧报告、草稿、待重查引用和关联结论。\n"+run+" --prepare",
-            "只编辑返回的 draft。把 DRAFT_PATH 换成它的路径，保留引号。校验并发布到新提交。\n"+run+" --publish 'DRAFT_PATH'",
+            "只编辑返回的 draft。把 DRAFT_PATH 换成它的路径，保留引号。校验并发布到新提交。\n"+run+" --publish 'DRAFT_PATH'"+cardFlag,
             "源报告有更新或新文件已存在时停止，禁止覆盖。说明本版判断变化、未验证项和新报告位置。");
         } else if (creating) {
           instruction.push("只向返回的新路径写入完整报告，完成后执行校验，修正问题再回复报告位置和未验证项。\n"+
-            cli+" --name NAME --require-priorities");
+            cli+" --name NAME --require-priorities"+cardFlag);
         } else if (existing) {
           const edit = cli+" --name "+activeName;
           const mode = polishing ? " --polish "+scope.value : "";
@@ -1273,7 +1304,7 @@ const reader = (() => {
           if (batchId) instruction.push(prompts.upgrade.questions.receipt);
           instruction.push("仅编辑草稿。将 DRAFT_PATH 替换为命令返回的路径，保留引号。"+
             "工具会核对 Git、备份原件并更新当前报告。\n"+
-            edit+" --apply 'DRAFT_PATH'"+mode+(requirePriorities ? " --require-priorities" : "")+
+            edit+" --apply 'DRAFT_PATH'"+mode+(requirePriorities ? " --require-priorities" : "")+cardFlag+
               (batchId ? " --resolved '"+batchId+":NUMBERS'" : ""),
             "校验错误只修草稿后重试。若版本已改变则停止并说明冲突，不要直接覆盖原件。"+
             (polishing ? "简述润色范围，给出旧版备份路径。" :
@@ -1287,9 +1318,6 @@ const reader = (() => {
       $("brief").value = instruction.join("\n\n");
       $("copyNote").textContent = "";
     };
-    function quotePath(path) {
-      return path.includes("\\") ? "'" + path.replaceAll("'","''") + "'" : "'" + path.replaceAll("'","'\\''") + "'";
-    }
     const resetProfile = () => {
       readProfile = preferenceForm($("taskFields"),loadPreferences(targetRepo),build);
     };

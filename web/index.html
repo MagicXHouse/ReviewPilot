@@ -55,11 +55,15 @@
         <div id="fileRows"></div>
       </section>
       <section class="history">
-        <h2>提交记录<button class="icon" id="refresh" aria-label="刷新记录" title="刷新记录" disabled><i data-icon="refresh"></i></button></h2>
+        <h2>提交记录<button id="batchCards" class="link" hidden><i data-icon="spark"></i>批量标注</button><button class="icon" id="refresh" aria-label="刷新记录" title="刷新记录" disabled><i data-icon="refresh"></i></button></h2>
         <form id="find" class="field">
           <i data-icon="search"></i>
-          <input id="query" type="search" autocomplete="off" spellcheck="false" placeholder="搜索标题，或输入 SHA 后回车" aria-label="搜索提交" disabled>
+          <input id="query" type="search" autocomplete="off" spellcheck="false" placeholder="搜索标题、说明或 SHA" aria-label="搜索提交" disabled>
         </form>
+        <div class="commit-filters" id="commitFilters" hidden>
+          <select id="tagFilter" aria-label="按提交主标签筛选"></select>
+          <select id="readFilter" aria-label="按提交阅读优先级筛选"></select>
+        </div>
         <div class="scroll-list">
           <div id="commits"></div>
           <p id="listHint" class="hint">选择仓库后显示提交记录</p>
@@ -81,6 +85,15 @@
             <button class="sha" id="copySha" title="复制完整 SHA"><span id="sha"></span><i data-icon="copy"></i></button>
           </div>
           <h1 id="title"></h1>
+          <section id="commitCard" hidden aria-label="提交说明">
+            <div class="card-top">
+              <div id="commitBadges"></div>
+              <strong id="commitSummary"></strong>
+              <button id="quickCard" class="link">Agent 标注</button>
+              <button id="editCard" class="link">编辑</button>
+            </div>
+            <p id="commitReason" hidden></p>
+          </section>
           <div class="metadata">
             <i data-icon="person"></i><span id="author"></span><span class="sep">·</span><span id="date"></span>
             <span class="rule"></span><span id="total"></span><b id="plus"></b><b id="minus"></b><span id="base"></span>
@@ -263,6 +276,37 @@
     <label><input id="includeQuotes" type="checkbox">附上选中的原文（可能含代码，每条最多 500 字）</label>
     <textarea id="analysisText" readonly aria-label="提示词分析任务" spellcheck="false"></textarea>
     <div class="buttons"><span id="analysisStatus" role="status"></span><button class="primary" id="copyAnalysis"><i data-icon="copy"></i>复制分析任务</button></div>
+  </dialog>
+  <dialog id="cardEditor" aria-labelledby="cardEditorTitle">
+    <form id="cardForm">
+      <h2 id="cardEditorTitle">编辑提交说明</h2>
+      <p id="cardSource"></p>
+      <label for="cardSummary">一句话说明</label>
+      <textarea id="cardSummary" rows="2" maxlength="320"></textarea>
+      <div class="card-options">
+        <label>主标签<select id="cardTag"></select></label>
+        <label>阅读优先级<select id="cardPriority"></select></label>
+      </div>
+      <label for="cardReason">为什么建议这样读</label>
+      <textarea id="cardReason" rows="2" maxlength="320"></textarea>
+      <p>修改的字段保存在本机，生成新报告后仍保留。清空文字或选「自动」可让对应字段跟随最新标注。</p>
+      <div class="error" id="cardError" role="alert"></div>
+      <div class="buttons">
+        <button type="button" class="link" id="resetCard">全部恢复自动</button>
+        <button type="button" class="secondary" data-close>取消</button>
+        <button class="primary" id="saveCard">保存</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="cardTask" aria-labelledby="cardTaskTitle">
+    <h2><span id="cardTaskTitle"></span><button class="icon" data-close aria-label="关闭"><i data-icon="close"></i></button></h2>
+    <p id="cardScope"></p>
+    <textarea id="cardPrompt" rows="12" readonly aria-label="提交标注任务"></textarea>
+    <p>复制到能读取本机仓库的 Agent 窗口。完成后点「读取标注」，也可稍后刷新提交记录。</p>
+    <div class="buttons">
+      <button class="secondary" id="reloadCards">读取标注</button>
+      <button class="primary" id="copyCardTask">复制任务</button>
+    </div>
   </dialog>
   <dialog id="answerEditor" aria-labelledby="answerTitle">
     <form id="answerForm">

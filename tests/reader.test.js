@@ -284,10 +284,30 @@ test("answers and rewrites keep context without asking for a full report",()=>{
     assert.deepEqual([...rules],[prompts[kind].questions.action,prompts.clarity]);
   }
   assert.match(prompts.upgrade.questions.action,/场景.*条件.*原因.*反例/);
+  assert.match(prompts.upgrade.questions.action,/上一步.*下一步/);
+  assert.match(prompts.answer.questions.action,/触发条件.*结果/);
   assert.match(prompts.upgrade.questions.action,/独立核实/);
   assert.match(prompts.polish.action,/不得补造/);
   for (const kind of ["polish","rate"]) {
     assert.deepEqual([...context.writingInstructions(prompts,kind,null)],[prompts[kind].action]);
+  }
+});
+
+test("summary guidance survives a custom reader rule and stays out of partial tasks",()=>{
+  const p = JSON.parse(fs.readFileSync(path.join(__dirname,"../web/tasks.json"),"utf8"));
+  assert.match(p.create.reader,/数量关系.*上一步.*验证/);
+  assert.match(p.create.reader,/只读正文自检.*未验证.*不输出自检清单/);
+  assert.match(p.clarity,/业务对象.*字母/);
+  p.create.reader = "仓库已采用的讲解方式";
+  for (const kind of ["create","inherit","upgrade"]) {
+    const rules = context.writingInstructions(p,kind,null);
+    assert.ok(rules.includes(p.create.reader));
+    assert.match(rules.join("\n"),/report\.lead.*问题.*怎么解决.*适用范围.*局限/);
+    assert.match(rules.join("\n"),/操作前后.*对象身份.*存放位置/);
+  }
+  for (const [kind,questions] of [["files"],["rate"],["polish"],["answer",[{}]],["upgrade",[{}]]]) {
+    const rules = context.writingInstructions(p,kind,questions);
+    assert.ok(!rules.includes(p.create.reader) && !rules.includes(p.create.brief));
   }
 });
 
